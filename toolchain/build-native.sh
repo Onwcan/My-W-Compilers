@@ -1,0 +1,207 @@
+#!/usr/bin/env bash
+# Builds the Windows toolchain natively on Windows, in an MSYS2 UCRT64 shell.
+#
+# MSYS2's own GCC (package mingw-w64-ucrt-x86_64-gcc) is the bootstrap compiler.
+# It builds binutils, mingw-w64 and its tools, GCC, gdb and gdbserver, and make from
+# the same sources and with the same options as build-cross.sh, so the two results
+# can be compared.
+#
+# Needs (MSYS2 packages): base-devel, mingw-w64-ucrt-x86_64-gcc, m4, bison, flex,
+# texinfo, zip, curl.
+#
+# Example (in the MSYS2 UCRT64 shell):
+#   bash toolchain/build-native.sh --sources /d/src --work /d/build --out /d/out
+
+source "$(dirname "${BASH_SOURCE[0]}")/lib/common.sh"
+parse_args "$@"
+
+[[ ${MSYSTEM:-} == UCRT64 ]] || die "run this in an MSYS2 UCRT64 shell (MSYSTEM=UCRT64)"
+
+# config.guess would report the MSYS environment, not Windows, so every
+# component gets build and host spelled out.
+HOSTOPTS=(--build="$TARGET" --host="$TARGET")
+DEPS=$WORK/host-deps # GMP, MPFR, MPC and ISL
+STAGE=$WORK/stage    # build sysroot of the new GCC: stage/mingw = copy of TC/x86_64-w64-mingw32
+TC=$OUT$PREFIX       # the toolchain being installed (moved to OUT/mingw64 at the end)
+
+# Native Windows programs get Windows-style paths (D:/a/...).
+winpath() { cygpath -m "$1"; }
+use_static_specs "$(winpath "$WORK")"
+HOST_MANIFEST_LDFLAGS=$(manifest_ldflags "$(winpath "$WORK")")
+
+s_gmp() {
+  fresh_build_dir gmp
+  # GMP 6.3.0's configure tests use pre-C23 declarations (see OLD_C_STD).
+  "$(src gmp)/configure" "${HOSTOPTS[@]}" --prefix="$DEPS" --enable-static --disable-shared \
+    CC="gcc $OLD_C_STD" CC_FOR_BUILD="gcc $OLD_C_STD"
+  make -j"$JOBS"
+  make install
+  drop_build_dir gmp
+}
+
+s_mpfr() {
+  fresh_build_dir mpfr
+  "$(src mpfr)/configure" "${HOSTOPTS[@]}" --prefix="$DEPS" \
+    --enable-static --disable-shared --with-gmp="$(winpath "$DEPS")"
+  make -j"$JOBS"
+  make install
+  drop_build_dir mpfr
+}
+
+s_mpc() {
+  fresh_build_dir mpc
+  "$(src mpc)/configure" "${HOSTOPTS[@]}" --prefix="$DEPS" \
+    --enable-static --disable-shared \
+    --with-gmp="$(winpath "$DEPS")" --with-mpfr="$(winpath "$DEPS")"
+  make -j"$JOBS"
+  make install
+  drop_build_dir mpc
+}
+
+s_isl() {
+  fresh_build_dir isl
+  "$(src isl)/configure" "${HOSTOPTS[@]}" --prefix="$DEPS" \
+    --enable-static --disable-shared --with-gmp-prefix="$(winpath "$DEPS")"
+  make -j"$JOBS"
+  make install
+  drop_build_dir isl
+}
+
+s_manifest() {
+  make_manifest_dir windres
+}
+
+s_binutils() {
+  fresh_build_dir binutils
+  "$(src binutils)/configure" "${HOSTOPTS[@]}" --prefix="$PREFIX" \
+    "${BINUTILS_OPTS[@]}" \
+    CFLAGS="$HOST_CFLAGS" CXXFLAGS="$HOST_CFLAGS" LDFLAGS="$HOST_MANIFEST_LDFLAGS"
+  make -j"$JOBS"
+  make install DESTDIR="$OUT"
+  drop_build_dir binutils
+}
+
+s_headers() {
+  fresh_build_dir headers
+  "$(src mingw-w64)/mingw-w64-headers/configure" "${HOSTOPTS[@]}" \
+    --prefix="$PREFIX/$TARGET" "${HEADERS_OPTS[@]}"
+  make install DESTDIR="$OUT"
+  drop_build_dir headers
+}
+
+s_crt() {
+  fresh_build_dir crt
+  # --with-sysroot: where the CRT finds the headers (DIR/include); the prefix
+  # only exists under DESTDIR.
+  "$(src mingw-w64)/mingw-w64-crt/configure" "${HOSTOPTS[@]}" \
+    --prefix="$PREFIX/$TARGET" --with-sysroot="$(winpath "$TC/$TARGET")" "${CRT_OPTS[@]}"
+  make -j"$JOBS"
+  make install DESTDIR="$OUT"
+  drop_build_dir crt
+}
+
+s_winpthreads() {
+  fresh_build_dir winpthreads
+  "$(src mingw-w64)/mingw-w64-libraries/winpthreads/configure" "${HOSTOPTS[@]}" \
+    --prefix="$PREFIX/$TARGET" "${WINPTHREADS_OPTS[@]}"
+  make -j"$JOBS"
+  make install DESTDIR="$OUT"
+  drop_build_dir winpthreads
+}
+
+# MSYS2 symlinks are copies anyway, and native gcc.exe can't follow them.
+s_stage() {
+  rm -rf "$STAGE"
+  mkdir -p "$STAGE"
+  cp -r "$TC/$TARGET" "$STAGE/mingw"
+}
+
+s_gcc() {
+  fresh_build_dir gcc
+  # Our new binutils, not MSYS2's, assemble and link the GCC libraries.
+  export PATH="$TC/bin:$PATH"
+  "$(src gcc)/configure" "${HOSTOPTS[@]}" --prefix="$PREFIX" \
+    --disable-bootstrap \
+    --with-build-sysroot="$(winpath "$STAGE")" \
+    --with-gmp="$(winpath "$DEPS")" --with-mpfr="$(winpath "$DEPS")" \
+    --with-mpc="$(winpath "$DEPS")" --with-isl="$(winpath "$DEPS")" \
+    "${GCC_OPTS[@]}" \
+    CFLAGS="$HOST_CFLAGS" CXXFLAGS="$HOST_CFLAGS" LDFLAGS="$HOST_MANIFEST_LDFLAGS"
+  make -j"$JOBS"
+  make install DESTDIR="$OUT"
+  drop_build_dir gcc
+}
+
+s_gdb() {
+  fresh_build_dir gdb
+  "$(src gdb)/configure" "${HOSTOPTS[@]}" --prefix="$PREFIX" \
+    "${GDB_OPTS[@]}" \
+    --with-gmp="$(winpath "$DEPS")" --with-mpfr="$(winpath "$DEPS")" \
+    --with-libgmp-prefix="$(winpath "$DEPS")" --with-libmpfr-prefix="$(winpath "$DEPS")" \
+    CFLAGS="$HOST_CFLAGS" CXXFLAGS="$HOST_CFLAGS" LDFLAGS="$HOST_MANIFEST_LDFLAGS"
+  make -j"$JOBS" all-gdb all-gdbserver
+  make install-gdb install-gdbserver DESTDIR="$OUT"
+  drop_build_dir gdb
+}
+
+s_make() {
+  fresh_build_dir make
+  "$(src make)/configure" "${HOSTOPTS[@]}" --prefix="$PREFIX" \
+    "${MAKE_OPTS[@]}" \
+    CFLAGS="$HOST_CFLAGS $OLD_C_STD" LDFLAGS="$HOST_MANIFEST_LDFLAGS"
+  make -j"$JOBS"
+  make install DESTDIR="$OUT"
+  drop_build_dir make
+}
+
+s_tools() {
+  local t
+  for t in "${MINGW_TOOLS[@]}"; do
+    fresh_build_dir "$t"
+    "$(src mingw-w64)/mingw-w64-tools/$t/configure" "${HOSTOPTS[@]}" --prefix="$PREFIX" \
+      CFLAGS="$HOST_CFLAGS" LDFLAGS="$HOST_MANIFEST_LDFLAGS"
+    # LDFLAGS again: gendef's configure empties it when built without libmangle.
+    make -j"$JOBS" LDFLAGS="$HOST_MANIFEST_LDFLAGS"
+    make install DESTDIR="$OUT"
+    drop_build_dir "$t"
+  done
+}
+
+finish() {
+  # Dynamically linked user programs need the runtime DLLs next to gcc.exe.
+  collect_runtime_dlls "$TC"
+  install_default_manifest windres "$TC/$TARGET/lib"
+  finish_layout
+  local root=$OUT/mingw64
+  strip_binaries strip "$root"
+  strip_static_libs strip "$root"
+  install_licenses "$root"
+  write_info "$root" "native (MSYS2 UCRT64 on Windows)" "$(gcc --version | head -n 1)"
+  report_manifests "$root" | tee "$OUT/manifest-report.txt"
+}
+
+# ---------------------------------------------------------------------------
+
+log "toolchain build (native): target=$TARGET jobs=$JOBS"
+fetch_all
+extract_all
+
+step gmp s_gmp
+step mpfr s_mpfr
+step mpc s_mpc
+step isl s_isl
+step manifest s_manifest
+step binutils s_binutils
+step headers s_headers
+step crt s_crt
+step winpthreads s_winpthreads
+step stage s_stage
+step gcc s_gcc
+step gdb s_gdb
+step make s_make
+step tools s_tools
+step finish finish
+
+package_zip "$OUT" mywc-toolchain-native.zip
+log "all done; step times:"
+cat "$WORK/timings.txt"

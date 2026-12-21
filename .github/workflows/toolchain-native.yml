@@ -1,0 +1,78 @@
+# Phase 0 prototype: builds the Windows toolchain natively on Windows with MSYS2,
+# then tests it. Started by hand (Actions tab, or: gh workflow run toolchain-native.yml).
+name: toolchain (native Windows build)
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: toolchain-native
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: windows-2025
+    timeout-minutes: 360
+    defaults:
+      run:
+        shell: msys2 {0}
+    steps:
+      - name: Keep line endings as committed
+        shell: pwsh
+        run: git config --global core.autocrlf false
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: msys2/setup-msys2@44f5200f40cc9c28b5d3fdc83540783f92d61f5e # v2.35.0
+        with:
+          msystem: UCRT64
+          update: true
+          install: >-
+            base-devel
+            curl
+            m4
+            bison
+            flex
+            texinfo
+            zip
+            mingw-w64-ucrt-x86_64-gcc
+
+      - name: Build the toolchain
+        run: |
+          gcc --version | head -n 1
+          temp=$(cygpath -u "$RUNNER_TEMP")
+          bash toolchain/build-native.sh \
+            --sources "$temp/sources" \
+            --work "$temp/work" \
+            --out "$temp/out"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: toolchain-native
+          path: ${{ runner.temp }}/out/mywc-toolchain-native.zip
+          compression-level: 0
+          retention-days: 14
+          if-no-files-found: error
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: toolchain-native-logs
+          path: |
+            ${{ runner.temp }}/work/logs
+            ${{ runner.temp }}/work/timings.txt
+            ${{ runner.temp }}/out/manifest-report.txt
+          retention-days: 14
+          if-no-files-found: ignore
+
+  test:
+    needs: build
+    uses: ./.github/workflows/toolchain-test.yml
+    with:
+      artifact: toolchain-native
+      zip: mywc-toolchain-native.zip

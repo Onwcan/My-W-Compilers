@@ -1,0 +1,10 @@
+/*
+ * The default manifest GCC links into every program (default-manifest.o):
+ * Windows 10/11 compatibility, long paths, no elevation. mingw-w64 doesn't ship
+ * one, so the toolchain builds its own.
+ *
+ * SPDX-License-Identifier: 0BSD (it ends up inside users' programs)
+ *
+ * 1 = CREATEPROCESS_MANIFEST_RESOURCE_ID, 24 = RT_MANIFEST.
+ */
+1 24 "default.manifest"

@@ -1,0 +1,46 @@
+# Tests a toolchain zip built by toolchain-cross.yml or toolchain-native.yml.
+name: toolchain test
+
+on:
+  workflow_call:
+    inputs:
+      artifact:
+        description: Name of the artifact that holds the toolchain zip
+        required: true
+        type: string
+      zip:
+        description: File name of the toolchain zip inside the artifact
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: windows-2025
+    timeout-minutes: 30
+    env:
+      ZIP_NAME: ${{ inputs.zip }}
+    steps:
+      - name: Keep line endings as committed
+        run: git config --global core.autocrlf false
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ inputs.artifact }}
+          path: ${{ runner.temp }}/artifact
+
+      - name: Unpack the toolchain
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force "$env:RUNNER_TEMP\tc" | Out-Null
+          tar -xf "$env:RUNNER_TEMP\artifact\$env:ZIP_NAME" -C "$env:RUNNER_TEMP\tc"
+
+      - name: Run the tests
+        shell: pwsh
+        run: ./toolchain/test/run-tests.ps1 -Toolchain "$env:RUNNER_TEMP\tc\mingw64" -Work "$env:RUNNER_TEMP\test-work"

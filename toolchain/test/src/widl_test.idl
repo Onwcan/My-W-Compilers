@@ -1,0 +1,15 @@
+/*
+ * widl test: imports unknwn.idl, which widl must find in mingw-w64's include
+ * folder relative to its own exe.
+ */
+import "unknwn.idl";
+
+[
+    object,
+    uuid(6e2a5d4c-3b1f-4c8e-9a7d-2f5b8c1e0a93),
+    pointer_default(unique)
+]
+interface IMywcTest : IUnknown
+{
+    HRESULT Add([in] int a, [in] int b, [out, retval] int *sum);
+}
