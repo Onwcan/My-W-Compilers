@@ -44,6 +44,8 @@ jobs:
           retention-days: 14
           if-no-files-found: error
 
+      # Logs, step times and the manifest report. A failed step keeps its build
+      # folder, so its config.log files come along too.
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
@@ -52,6 +54,7 @@ jobs:
             ${{ runner.temp }}/work/logs
             ${{ runner.temp }}/work/timings.txt
             ${{ runner.temp }}/out/manifest-report.txt
+            ${{ runner.temp }}/work/build/**/config.log
           retention-days: 14
           if-no-files-found: ignore
 

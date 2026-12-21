@@ -26,14 +26,21 @@ TC=$OUT$PREFIX       # the toolchain being installed (moved to OUT/mingw64 at th
 
 # Native Windows programs get Windows-style paths (D:/a/...).
 winpath() { cygpath -m "$1"; }
+
+# Every configure runs through a path relative to its build folder
+# (../../src/<package>), as MSYS2's own packages do. Configure scripts put their
+# source path into test programs (GMP: #include "$srcdir/gmp-h.in"), and native
+# gcc.exe can't open an MSYS path such as /d/a/... there.
+srcdir_of() { realpath --relative-to="$PWD" "$(src "$1")"; }
+
 use_static_specs "$(winpath "$WORK")"
 HOST_MANIFEST_LDFLAGS=$(manifest_ldflags "$(winpath "$WORK")")
 
 s_gmp() {
   fresh_build_dir gmp
   # GMP 6.3.0's configure tests use pre-C23 declarations (see OLD_C_STD).
-  "$(src gmp)/configure" "${HOSTOPTS[@]}" --prefix="$DEPS" --enable-static --disable-shared \
-    CC="gcc $OLD_C_STD" CC_FOR_BUILD="gcc $OLD_C_STD"
+  "$(srcdir_of gmp)/configure" "${HOSTOPTS[@]}" --prefix="$DEPS" \
+    --enable-static --disable-shared CC="gcc $OLD_C_STD" CC_FOR_BUILD="gcc $OLD_C_STD"
   make -j"$JOBS"
   make install
   drop_build_dir gmp
@@ -41,7 +48,7 @@ s_gmp() {
 
 s_mpfr() {
   fresh_build_dir mpfr
-  "$(src mpfr)/configure" "${HOSTOPTS[@]}" --prefix="$DEPS" \
+  "$(srcdir_of mpfr)/configure" "${HOSTOPTS[@]}" --prefix="$DEPS" \
     --enable-static --disable-shared --with-gmp="$(winpath "$DEPS")"
   make -j"$JOBS"
   make install
@@ -50,7 +57,7 @@ s_mpfr() {
 
 s_mpc() {
   fresh_build_dir mpc
-  "$(src mpc)/configure" "${HOSTOPTS[@]}" --prefix="$DEPS" \
+  "$(srcdir_of mpc)/configure" "${HOSTOPTS[@]}" --prefix="$DEPS" \
     --enable-static --disable-shared \
     --with-gmp="$(winpath "$DEPS")" --with-mpfr="$(winpath "$DEPS")"
   make -j"$JOBS"
@@ -60,7 +67,7 @@ s_mpc() {
 
 s_isl() {
   fresh_build_dir isl
-  "$(src isl)/configure" "${HOSTOPTS[@]}" --prefix="$DEPS" \
+  "$(srcdir_of isl)/configure" "${HOSTOPTS[@]}" --prefix="$DEPS" \
     --enable-static --disable-shared --with-gmp-prefix="$(winpath "$DEPS")"
   make -j"$JOBS"
   make install
@@ -73,7 +80,7 @@ s_manifest() {
 
 s_binutils() {
   fresh_build_dir binutils
-  "$(src binutils)/configure" "${HOSTOPTS[@]}" --prefix="$PREFIX" \
+  "$(srcdir_of binutils)/configure" "${HOSTOPTS[@]}" --prefix="$PREFIX" \
     "${BINUTILS_OPTS[@]}" \
     CFLAGS="$HOST_CFLAGS" CXXFLAGS="$HOST_CFLAGS" LDFLAGS="$HOST_MANIFEST_LDFLAGS"
   make -j"$JOBS"
@@ -83,7 +90,7 @@ s_binutils() {
 
 s_headers() {
   fresh_build_dir headers
-  "$(src mingw-w64)/mingw-w64-headers/configure" "${HOSTOPTS[@]}" \
+  "$(srcdir_of mingw-w64)/mingw-w64-headers/configure" "${HOSTOPTS[@]}" \
     --prefix="$PREFIX/$TARGET" "${HEADERS_OPTS[@]}"
   make install DESTDIR="$OUT"
   drop_build_dir headers
@@ -93,7 +100,7 @@ s_crt() {
   fresh_build_dir crt
   # --with-sysroot: where the CRT finds the headers (DIR/include); the prefix
   # only exists under DESTDIR.
-  "$(src mingw-w64)/mingw-w64-crt/configure" "${HOSTOPTS[@]}" \
+  "$(srcdir_of mingw-w64)/mingw-w64-crt/configure" "${HOSTOPTS[@]}" \
     --prefix="$PREFIX/$TARGET" --with-sysroot="$(winpath "$TC/$TARGET")" "${CRT_OPTS[@]}"
   make -j"$JOBS"
   make install DESTDIR="$OUT"
@@ -102,7 +109,7 @@ s_crt() {
 
 s_winpthreads() {
   fresh_build_dir winpthreads
-  "$(src mingw-w64)/mingw-w64-libraries/winpthreads/configure" "${HOSTOPTS[@]}" \
+  "$(srcdir_of mingw-w64)/mingw-w64-libraries/winpthreads/configure" "${HOSTOPTS[@]}" \
     --prefix="$PREFIX/$TARGET" "${WINPTHREADS_OPTS[@]}"
   make -j"$JOBS"
   make install DESTDIR="$OUT"
@@ -120,7 +127,7 @@ s_gcc() {
   fresh_build_dir gcc
   # Our new binutils, not MSYS2's, assemble and link the GCC libraries.
   export PATH="$TC/bin:$PATH"
-  "$(src gcc)/configure" "${HOSTOPTS[@]}" --prefix="$PREFIX" \
+  "$(srcdir_of gcc)/configure" "${HOSTOPTS[@]}" --prefix="$PREFIX" \
     --disable-bootstrap \
     --with-build-sysroot="$(winpath "$STAGE")" \
     --with-gmp="$(winpath "$DEPS")" --with-mpfr="$(winpath "$DEPS")" \
@@ -134,7 +141,7 @@ s_gcc() {
 
 s_gdb() {
   fresh_build_dir gdb
-  "$(src gdb)/configure" "${HOSTOPTS[@]}" --prefix="$PREFIX" \
+  "$(srcdir_of gdb)/configure" "${HOSTOPTS[@]}" --prefix="$PREFIX" \
     "${GDB_OPTS[@]}" \
     --with-gmp="$(winpath "$DEPS")" --with-mpfr="$(winpath "$DEPS")" \
     --with-libgmp-prefix="$(winpath "$DEPS")" --with-libmpfr-prefix="$(winpath "$DEPS")" \
@@ -146,7 +153,7 @@ s_gdb() {
 
 s_make() {
   fresh_build_dir make
-  "$(src make)/configure" "${HOSTOPTS[@]}" --prefix="$PREFIX" \
+  "$(srcdir_of make)/configure" "${HOSTOPTS[@]}" --prefix="$PREFIX" \
     "${MAKE_OPTS[@]}" \
     CFLAGS="$HOST_CFLAGS $OLD_C_STD" LDFLAGS="$HOST_MANIFEST_LDFLAGS"
   make -j"$JOBS"
@@ -158,8 +165,8 @@ s_tools() {
   local t
   for t in "${MINGW_TOOLS[@]}"; do
     fresh_build_dir "$t"
-    "$(src mingw-w64)/mingw-w64-tools/$t/configure" "${HOSTOPTS[@]}" --prefix="$PREFIX" \
-      CFLAGS="$HOST_CFLAGS" LDFLAGS="$HOST_MANIFEST_LDFLAGS"
+    "$(srcdir_of mingw-w64)/mingw-w64-tools/$t/configure" "${HOSTOPTS[@]}" \
+      --prefix="$PREFIX" CFLAGS="$HOST_CFLAGS" LDFLAGS="$HOST_MANIFEST_LDFLAGS"
     # LDFLAGS again: gendef's configure empties it when built without libmangle.
     make -j"$JOBS" LDFLAGS="$HOST_MANIFEST_LDFLAGS"
     make install DESTDIR="$OUT"
