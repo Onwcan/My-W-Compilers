@@ -4,9 +4,10 @@
 
 .DESCRIPTION
   Checks the tool versions, that the shipped exes need no DLLs besides Windows'
-  own and all carry the UTF-8 manifest, that the static libraries have no debug
-  info, and compiles and runs small C and C++ programs (static and dynamic
-  linking, threads, exceptions, OpenMP, LTO, precompiled headers, make and gdb).
+  own, all carry the UTF-8 manifest and contain no libraries from the build PC,
+  that the static libraries have no debug info, and compiles and runs small C and
+  C++ programs (static and dynamic linking, threads, exceptions, OpenMP, LTO,
+  precompiled headers, make and gdb).
   Also tries mingw-w64's tools (gendef, genidl, widl) and checks that every
   component's license files are there.
 
@@ -84,6 +85,9 @@ function Invoke-Proc([string] $Exe, [string[]] $Arguments = @(), [string] $Dir =
     [pscustomobject]@{ Exit = $p.ExitCode; Output = ($out + $errTask.Result); Ms = $sw.ElapsedMilliseconds }
 }
 
+# An exit code as decimal and hex: a crash shows as 0xC0000005 and the like.
+function Format-Exit([int] $Code) { 'exit {0} (0x{0:X8})' -f $Code }
+
 function Tool([string] $Name) { Join-Path $bin $Name }
 
 # True if bin\$Name exists; otherwise records a failed test.
@@ -134,7 +138,11 @@ foreach ($t in @(
     $path = Tool $t[0]
     if (-not (Test-Path $path)) { Add-Result "version $($t[0])" $false 'missing'; continue }
     $r = Invoke-Proc $path @($t[1])
-    Add-Result "version $($t[0])" ($r.Exit -eq 0) (($r.Output -split '\r?\n')[0])
+    $lines = @($r.Output.Trim() -split '\r?\n')
+    $detail = $lines[0]
+    # The last line shows whether the program got through its output.
+    if ($r.Exit -ne 0) { $detail += "; $(Format-Exit $r.Exit); last line: $($lines[-1])" }
+    Add-Result "version $($t[0])" ($r.Exit -eq 0) $detail
 }
 $v = Invoke-Proc (Tool 'gcc.exe') @('-v')
 $cfg = ([regex]::Match($v.Output, 'Configured with: .*')).Value
@@ -159,6 +167,16 @@ $noManifest = @($exes | Where-Object { -not (Test-HasText $_.FullName 'activeCod
         ForEach-Object Name | Sort-Object -Unique)
 Add-Result 'UTF-8 manifest in every shipped exe' ($noManifest.Count -eq 0) $(
     if ($noManifest.Count -eq 0) { "$($exes.Count) exes checked" } else { "missing: $($noManifest -join ', ')" })
+
+# --- 3a. No libraries from the build PC --------------------------------------
+# configure links MSYS2's libiconv and zstd in if it finds them, and we ship no
+# license texts for them. Each is recognised by a text it contains.
+$foreign = @($exes | ForEach-Object {
+        if (Test-HasText $_.FullName 'MACCROATIAN') { "$($_.Name): libiconv" }
+        if (Test-HasText $_.FullName 'Dictionary mismatch') { "$($_.Name): zstd" }
+    } | Sort-Object -Unique)
+Add-Result 'no libiconv or zstd from the build PC' ($foreign.Count -eq 0) $(
+    if ($foreign.Count -eq 0) { "$($exes.Count) exes checked" } else { $foreign -join ', ' })
 
 # --- 3b. Static libraries without debug info ---------------------------------
 $checked = @()
@@ -237,7 +255,8 @@ if ($g.Exit -ne 0) {
     Add-Result 'gdb stops at a breakpoint' $false "compile failed: $($g.Output.Trim())"
 } else {
     $d = Invoke-Proc (Tool 'gdb.exe') @('-nx', '-batch', '-ex', 'break depth', '-ex', 'run', '-ex', 'bt 1', '-ex', 'kill', 'hello_g.exe')
-    Add-Result 'gdb stops at a breakpoint' ($d.Output -match 'depth \(n=100\)') (($d.Output -split '\r?\n' | Where-Object { $_ -match '^#0|Breakpoint 1,' }) -join ' | ')
+    $stops = ($d.Output -split '\r?\n' | Where-Object { $_ -match '^#0|Breakpoint 1,' }) -join ' | '
+    Add-Result 'gdb stops at a breakpoint' ($d.Output -match 'depth \(n=100\)') "$stops; $(Format-Exit $d.Exit)"
 }
 $py = Invoke-Proc (Tool 'gdb.exe') @('-nx', '-batch', '-ex', 'python print("python ok")')
 Write-Host ("gdb Python (expected missing for now): {0}" -f ($py.Output.Trim() -replace '\r?\n', ' | '))

@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 # Builds the Windows toolchain natively on Windows, in an MSYS2 UCRT64 shell.
 #
-# MSYS2's own GCC (package mingw-w64-ucrt-x86_64-gcc) is the bootstrap compiler.
-# It builds binutils, mingw-w64 and its tools, GCC, gdb and gdbserver, and make from
-# the same sources and with the same options as build-cross.sh, so the two results
-# can be compared.
+# MSYS2's own GCC (package mingw-w64-ucrt-x86_64-gcc) is the bootstrap compiler. It
+# builds binutils, mingw-w64 and GCC. The new GCC then builds gdb and gdbserver, make
+# and mingw-w64's tools. Sources and options are the same as in build-cross.sh, so
+# the two results can be compared.
 #
 # Needs (MSYS2 packages): base-devel, mingw-w64-ucrt-x86_64-gcc, m4, bison, flex,
 # texinfo, zip, curl.
@@ -20,9 +20,10 @@ parse_args "$@"
 # config.guess would report the MSYS environment, not Windows, so every
 # component gets build and host spelled out.
 HOSTOPTS=(--build="$TARGET" --host="$TARGET")
-DEPS=$WORK/host-deps # GMP, MPFR, MPC and ISL
-STAGE=$WORK/stage    # build sysroot of the new GCC: stage/mingw = copy of TC/x86_64-w64-mingw32
-TC=$OUT$PREFIX       # the toolchain being installed (moved to OUT/mingw64 at the end)
+DEPS=$WORK/host-deps    # GMP, MPFR, MPC and ISL for GCC
+GDB_DEPS=$WORK/gdb-deps # GMP and MPFR for gdb, built with the new GCC
+STAGE=$WORK/stage       # build sysroot of the new GCC: stage/mingw = copy of TC/$TARGET
+TC=$OUT$PREFIX          # the toolchain being installed (moved to OUT/mingw64 at the end)
 
 # Native Windows programs get Windows-style paths (D:/a/...).
 winpath() { cygpath -m "$1"; }
@@ -36,10 +37,26 @@ srcdir_of() { realpath --relative-to="$PWD" "$(src "$1")"; }
 use_static_specs "$(winpath "$WORK")"
 HOST_MANIFEST_LDFLAGS=$(manifest_ldflags "$(winpath "$WORK")")
 
+# MSYS2's GCC brings its own zstd and libiconv, and configure would link them into
+# our exes. build-cross.sh has neither, and we ship no license texts for them.
+export am_cv_func_iconv=no # the answer to configure's "checking for iconv"
+NO_MSYS2_LIBS=(--without-zstd)
+
+# with_new_gcc FUNCTION [ARGS...]: runs a build step with our new GCC instead of
+# MSYS2's, so the result uses our C runtime and winpthreads (pinned releases) and our
+# GCC's thread-local storage, as in build-cross.sh. MSYS2's are newer snapshots with
+# other settings; a gdb built with them printed its version and then failed on exit.
+with_new_gcc() {
+  export PATH="$TC/bin:$PATH"
+  "$@"
+}
+
+# s_gmp DIR, s_mpfr DIR: build and install into DIR.
 s_gmp() {
+  local deps=$1
   fresh_build_dir gmp
   # GMP 6.3.0's configure tests use pre-C23 declarations (see OLD_C_STD).
-  "$(srcdir_of gmp)/configure" "${HOSTOPTS[@]}" --prefix="$DEPS" \
+  "$(srcdir_of gmp)/configure" "${HOSTOPTS[@]}" --prefix="$deps" \
     --enable-static --disable-shared CC="gcc $OLD_C_STD" CC_FOR_BUILD="gcc $OLD_C_STD"
   make -j"$JOBS"
   make install
@@ -47,9 +64,10 @@ s_gmp() {
 }
 
 s_mpfr() {
+  local deps=$1
   fresh_build_dir mpfr
-  "$(srcdir_of mpfr)/configure" "${HOSTOPTS[@]}" --prefix="$DEPS" \
-    --enable-static --disable-shared --with-gmp="$(winpath "$DEPS")"
+  "$(srcdir_of mpfr)/configure" "${HOSTOPTS[@]}" --prefix="$deps" \
+    --enable-static --disable-shared --with-gmp="$(winpath "$deps")"
   make -j"$JOBS"
   make install
   drop_build_dir mpfr
@@ -81,7 +99,7 @@ s_manifest() {
 s_binutils() {
   fresh_build_dir binutils
   "$(srcdir_of binutils)/configure" "${HOSTOPTS[@]}" --prefix="$PREFIX" \
-    "${BINUTILS_OPTS[@]}" \
+    "${BINUTILS_OPTS[@]}" "${NO_MSYS2_LIBS[@]}" \
     CFLAGS="$HOST_CFLAGS" CXXFLAGS="$HOST_CFLAGS" LDFLAGS="$HOST_MANIFEST_LDFLAGS"
   make -j"$JOBS"
   make install DESTDIR="$OUT"
@@ -132,7 +150,7 @@ s_gcc() {
     --with-build-sysroot="$(winpath "$STAGE")" \
     --with-gmp="$(winpath "$DEPS")" --with-mpfr="$(winpath "$DEPS")" \
     --with-mpc="$(winpath "$DEPS")" --with-isl="$(winpath "$DEPS")" \
-    "${GCC_OPTS[@]}" \
+    "${GCC_OPTS[@]}" "${NO_MSYS2_LIBS[@]}" \
     CFLAGS="$HOST_CFLAGS" CXXFLAGS="$HOST_CFLAGS" LDFLAGS="$HOST_MANIFEST_LDFLAGS"
   make -j"$JOBS"
   make install DESTDIR="$OUT"
@@ -142,9 +160,10 @@ s_gcc() {
 s_gdb() {
   fresh_build_dir gdb
   "$(srcdir_of gdb)/configure" "${HOSTOPTS[@]}" --prefix="$PREFIX" \
-    "${GDB_OPTS[@]}" \
-    --with-gmp="$(winpath "$DEPS")" --with-mpfr="$(winpath "$DEPS")" \
-    --with-libgmp-prefix="$(winpath "$DEPS")" --with-libmpfr-prefix="$(winpath "$DEPS")" \
+    "${GDB_OPTS[@]}" "${NO_MSYS2_LIBS[@]}" \
+    --with-gmp="$(winpath "$GDB_DEPS")" --with-mpfr="$(winpath "$GDB_DEPS")" \
+    --with-libgmp-prefix="$(winpath "$GDB_DEPS")" \
+    --with-libmpfr-prefix="$(winpath "$GDB_DEPS")" \
     CFLAGS="$HOST_CFLAGS" CXXFLAGS="$HOST_CFLAGS" LDFLAGS="$HOST_MANIFEST_LDFLAGS"
   make -j"$JOBS" all-gdb all-gdbserver
   make install-gdb install-gdbserver DESTDIR="$OUT"
@@ -193,8 +212,8 @@ log "toolchain build (native): target=$TARGET jobs=$JOBS"
 fetch_all
 extract_all
 
-step gmp s_gmp
-step mpfr s_mpfr
+step gmp s_gmp "$DEPS"
+step mpfr s_mpfr "$DEPS"
 step mpc s_mpc
 step isl s_isl
 step manifest s_manifest
@@ -204,9 +223,11 @@ step crt s_crt
 step winpthreads s_winpthreads
 step stage s_stage
 step gcc s_gcc
-step gdb s_gdb
-step make s_make
-step tools s_tools
+step gdb-gmp with_new_gcc s_gmp "$GDB_DEPS"
+step gdb-mpfr with_new_gcc s_mpfr "$GDB_DEPS"
+step gdb with_new_gcc s_gdb
+step make with_new_gcc s_make
+step tools with_new_gcc s_tools
 step finish finish
 
 package_zip "$OUT" mywc-toolchain-native.zip

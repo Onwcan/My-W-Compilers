@@ -7,7 +7,7 @@ ways and compares them:
 | | `build-cross.sh` | `build-native.sh` |
 |---|---|---|
 | Runs on | Linux | Windows, in an MSYS2 UCRT64 shell |
-| Method | Canadian cross: first a Linux-to-Windows cross compiler, then the Windows toolchain built with it | MSYS2's own GCC builds the toolchain directly |
+| Method | Canadian cross: first a Linux-to-Windows cross compiler, then the Windows toolchain built with it | MSYS2's own GCC builds binutils, mingw-w64 and GCC; the new GCC then builds gdb, make and the mingw-w64 tools |
 | Workflow | `.github/workflows/toolchain-cross.yml` | `.github/workflows/toolchain-native.yml` |
 | Result | `mywc-toolchain-cross.zip` | `mywc-toolchain-native.zip` |
 
@@ -34,6 +34,10 @@ the build adds GCC's copy of the same text.
 The shipped exes and plugin DLLs are linked statically, so they need only Windows'
 own DLLs. (`-static` reaches the linker through a GCC specs file, because libtool
 drops a plain `-static`; see `use_static_specs` in `lib/common.sh`.)
+
+MSYS2's GCC comes with its own zstd and libiconv. The native build keeps them out of
+our exes: the cross build has neither, and we ship no license texts for them. A test
+checks this.
 
 Every shipped exe gets a UTF-8 manifest (`manifest/utf8.manifest`), so it handles
 paths with letters outside the Windows ANSI code page. The build links it in as
