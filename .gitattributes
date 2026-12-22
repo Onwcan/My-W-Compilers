@@ -1,2 +1,4 @@
 # Shell scripts must keep Linux line endings: bash fails on CRLF.
 *.sh text eol=lf
+# Patches must stay exactly as they are, or they no longer apply.
+*.patch -text

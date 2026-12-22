@@ -1,5 +1,7 @@
-# Phase 0 prototype: builds the Windows toolchain natively on Windows with MSYS2,
-# then tests it. Started by hand (Actions tab, or: gh workflow run toolchain-native.yml).
+# The second build: the same toolchain from the same sources, built on Windows with
+# MSYS2, then tested. It checks the primary build (toolchain-cross.yml) and shows how to
+# build the toolchain from source on Windows. MSYS2 is needed only to build.
+# Phase 0 prototype. Started by hand (Actions tab, or: gh workflow run toolchain-native.yml).
 name: toolchain (native Windows build)
 
 on:
@@ -34,6 +36,7 @@ jobs:
           update: true
           install: >-
             base-devel
+            autotools
             curl
             m4
             bison

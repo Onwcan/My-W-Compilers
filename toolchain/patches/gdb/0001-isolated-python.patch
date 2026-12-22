@@ -1,0 +1,35 @@
+Run gdb's own Python isolated from other Python installations.
+
+The toolchain ships the Python that gdb uses. A PYTHONHOME or PYTHONPATH that the
+user has set for another Python would make it load the wrong standard library and
+fail to start. This is also what "set python ignore-environment on" is for, but that
+has to be set before Python starts.
+
+--- a/gdb/python/python.c
++++ b/gdb/python/python.c
+@@ -2683,18 +2683,20 @@
+       py_config.set_opt ("program_name", progname.get ());
+       py_config.set_opt ("write_bytecode",
+ 			 !python_dont_write_bytecode_at_python_initialization);
+-      py_config.set_opt ("isolated", false);
++      /* The toolchain ships its own Python.  Settings of other Python
++	 installations (PYTHONHOME, PYTHONPATH, per-user packages) must not
++	 reach it: they can stop it from starting.  */
++      py_config.set_opt ("isolated", true);
+       py_config.set_opt ("configure_locale", true);
+       py_config.set_opt ("pathconfig_warnings", true);
+       py_config.set_opt ("parse_argv", true);
+-      py_config.set_opt ("safe_path", false);
++      py_config.set_opt ("safe_path", true);
+       py_config.set_opt ("configure_c_stdio", true);
+       py_config.set_opt ("stdio_encoding", "utf-8");
+       py_config.set_opt ("stdio_errors", "strict");
+       py_config.set_opt ("install_signal_handlers", true);
+-      py_config.set_opt ("use_environment",
+-			 !python_ignore_environment_at_python_initialization);
+-      py_config.set_opt ("user_site_directory", true);
++      py_config.set_opt ("use_environment", false);
++      py_config.set_opt ("user_site_directory", false);
+ 
+       py_config.initialize ();
+       py_isinitialized = true;

@@ -1,0 +1,20 @@
+hmacmodule.c: include <intrin.h> before <cpuid.h> on Windows.
+
+<cpuid.h> defines __cpuid as a macro with five arguments. mingw-w64's <intrin.h>,
+which mimalloc's header includes later, can't declare its function of the same name
+after that. The other order works: <intrin.h> includes <cpuid.h> itself and then
+removes the macro.
+
+--- a/Modules/hmacmodule.c
++++ b/Modules/hmacmodule.c
+@@ -20,6 +20,10 @@
+ #include "pycore_hashtable.h"
+ #include "pycore_strhex.h"              // _Py_strhex()
+ 
++#ifdef MS_WINDOWS
++#  include <intrin.h>
++#endif
++
+ /*
+  * Taken from blake2module.c. In the future, detection of SIMD support
+  * should be delegated to https://github.com/python/cpython/pull/125011.

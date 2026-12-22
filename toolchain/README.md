@@ -1,13 +1,13 @@
 # Toolchain build (Phase 0 prototype)
 
 This folder builds the GCC toolchain that My_W_Compilers will ship, from pinned
-source tarballs, so every exe and DLL we ship can later be signed. Phase 0 tries two
-ways and compares them:
+source tarballs. There are two builds:
 
 | | `build-cross.sh` | `build-native.sh` |
 |---|---|---|
+| Role | primary: makes our releases | second build: checks the primary one, and builds from source on Windows |
 | Runs on | Linux | Windows, in an MSYS2 UCRT64 shell |
-| Method | Canadian cross: first a Linux-to-Windows cross compiler, then the Windows toolchain built with it | MSYS2's own GCC builds binutils, mingw-w64 and GCC; the new GCC then builds gdb, make and the mingw-w64 tools |
+| Method | Canadian cross: first a Linux-to-Windows cross compiler, then the Windows toolchain built with it | MSYS2's own GCC builds binutils, mingw-w64 and GCC; the new GCC then builds Python, gdb, make and the mingw-w64 tools |
 | Workflow | `.github/workflows/toolchain-cross.yml` | `.github/workflows/toolchain-native.yml` |
 | Result | `mywc-toolchain-cross.zip` | `mywc-toolchain-native.zip` |
 
@@ -16,20 +16,40 @@ Both use the same versions (`sources.txt`) and the same configure options
 (`test/run-tests.ps1`, run by `.github/workflows/toolchain-test.yml` on a Windows
 runner).
 
+## Build environment and runtime environment
+
+Both builds make the same thing: a toolchain that runs on Windows and nowhere else.
+Linux and MSYS2 are only build environments, and nothing from them may reach the
+result. These rules are fixed, and `test/run-tests.ps1` checks each build against
+them:
+
+| Rule | How the build does it | Test |
+|---|---|---|
+| Host and target are `x86_64-w64-mingw32` | `--host` and `--target` everywhere; shell scripts and other Unix files are removed (`remove_unix_files`) | only native x64 Windows programs |
+| Only Windows 11's own DLLs are needed | exes and plugin DLLs are linked statically (`use_static_specs`) | no DLLs needed besides Windows 11 and ours; shipped exes are static |
+| UCRT is the C runtime | `--with-default-msvcrt=ucrt` | the same two tests: they don't allow `msvcrt.dll` |
+| No other compiler's files are used | GCC's fixed `/mingw` folder is patched to our own prefix, and ld has no built-in folders | gcc and ld search only the toolchain |
+| No traces of the build machine | folder names are mapped away (`use_path_maps`), MSYS2 leaves `-D` options alone (`build-native.sh`), libtool's `.la` files are removed | no traces of the build machine; no libiconv or zstd from the build PC |
+| gdb brings its own Python | a static library inside `gdb.exe`, cut off from other Pythons by a patch | gdb Python works and uses only the toolchain |
+
+`gcc.exe` and `g++.exe` themselves keep GCC's normal behavior and link the runtime
+DLLs (in `bin`) unless they get `-static`. `mywc` and `mywcpp` will pass `-static` by
+default, so the programs they build need no extra DLLs either.
+
 ## What's in the toolchain
 
 - GCC 16.2.0 (C, C++, LTO), POSIX threads, SEH exceptions, UCRT
 - binutils 2.47
 - mingw-w64 14.0.0 (headers with the `.idl` files, runtime, winpthreads) and its
   tools `gendef`, `genidl` and `widl`
-- gdb 18.1 and gdbserver (without Python for now)
+- gdb 18.1 with Python 3.14.11 built in, and gdbserver
 - GNU make 4.4.1, installed as `mingw32-make.exe`
 
 Every component's license texts are in `share/licenses/<component>`. Most of them are
 copied from the top two folder levels of each source tarball (see `install_licenses`
-in `lib/common.sh`). winpthreads, gendef and genidl have theirs deeper. widl, which
-comes from Wine, is LGPL-2.1-or-later and its folder has no copy of that license, so
-the build adds GCC's copy of the same text.
+in `lib/common.sh`). winpthreads, gendef, genidl and parts of Python have theirs
+deeper. widl, which comes from Wine, is LGPL-2.1-or-later and its folder has no copy of
+that license, so the build adds GCC's copy of the same text.
 
 The shipped exes and plugin DLLs are linked statically, so they need only Windows'
 own DLLs. (`-static` reaches the linker through a GCC specs file, because libtool
@@ -56,11 +76,29 @@ This makes them much smaller (`libstdc++.a`: 7.8 MB instead of 38.9 MB). Users' 
 `-g` builds still have full debug info for their code and for the template code from
 the C++ headers.
 
+## Python in gdb
+
+gdb runs Python scripts, and GCC's pretty-printers for the C++ standard library are
+written in Python. We build this Python ourselves, from CPython's source plus the
+MinGW port that MSYS2 maintains (`patches/python`). Python from python.org needs
+Microsoft's `vcruntime140.dll`: a clean Windows 11 doesn't have it, and the GPL doesn't
+let us ship it with gdb.
+
+- Python and all its modules are inside `gdb.exe`. The standard library is in
+  `lib/python3.14`, precompiled so that gdb starts fast. There is no `python.exe`.
+- Modules that need other libraries are left out: `ssl`, `sqlite3`, `ctypes`,
+  `tkinter`, `curses`, `readline`, `zlib`, `bz2`, `lzma` and `zstd`.
+- gdb's Python ignores `PYTHONHOME`, `PYTHONPATH` and packages installed for other
+  Pythons (`patches/gdb/0001`), because they can stop it from starting.
+- `gdb/gdbinit.py`, which gdb runs at start-up, turns the pretty-printers on. GCC's own
+  way works only for programs that use `libstdc++-6.dll`.
+
 ## Sources
 
 `sources.txt` lists every tarball with its download URL and SHA-256. The build
-stops if a file doesn't match, or if an entry is still `TODO`. Patches, if any, go
-in `patches/<name>/*.patch` and are applied in name order.
+stops if a file doesn't match, or if an entry is still `TODO`. Patches are in
+`patches/<name>/*.patch` and are applied in name order; each one starts with the reason
+for it.
 
 ## Running a build
 
@@ -75,9 +113,26 @@ times are in `WORK/timings.txt`.
 The workflows run only when started by hand: in the Actions tab, or with
 `gh workflow run toolchain-cross.yml` / `gh workflow run toolchain-native.yml`.
 
+## Testing a release candidate
+
+The CI runners are Windows Server machines with many developer tools installed. A
+release candidate also has to pass on a clean Windows 11, where anything we forgot to
+include would be missing:
+
+1. Start a fresh Windows 11 x64 (Windows Sandbox or a new virtual machine) with its
+   default security settings. Install nothing.
+2. Copy the toolchain zip and the `toolchain/test` folder to it, and unpack the zip.
+3. Run the tests in the PowerShell that comes with Windows:
+
+   ```powershell
+   powershell -ExecutionPolicy RemoteSigned -File test\run-tests.ps1 -Toolchain C:\t\mingw64 -Work C:\t\work -CleanPC
+   ```
+
+`-CleanPC` makes the run fail if the PC isn't clean: other compilers, MSYS2, Cygwin, a
+WSL distribution, Python, Git or the Visual C++ runtime. Smart App Control stays as it
+is. Where it is on, it blocks unsigned builds, so the release candidate must be signed.
+
 ## Not done yet
 
-- gdb with Python (python.org's embeddable package), for the libstdc++
-  pretty-printers
 - libiconv
 - signing (SignPath) and the final install layout

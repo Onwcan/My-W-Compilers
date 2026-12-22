@@ -1,0 +1,41 @@
+Search our own prefix instead of /mingw.
+
+GCC for mingw-w64 has two fixed fallback folders, /mingw/include and /mingw/lib. On
+Windows they mean C:\MinGW\include and C:\MinGW\lib (on the current drive), the
+default folder of the old MinGW installer, so headers and libraries of another
+compiler could get into our users' programs. Our own prefix is relocated to the
+folder the toolchain is in, or doesn't exist.
+
+The prefix is PREFIX in toolchain/lib/common.sh.
+
+--- a/gcc/config/mingw/mingw32.h
++++ b/gcc/config/mingw/mingw32.h
+@@ -232,7 +232,7 @@
+ 
+ /* Override startfile prefix defaults.  */
+ #ifndef STANDARD_STARTFILE_PREFIX_1
+-#define STANDARD_STARTFILE_PREFIX_1 "/mingw/lib/"
++#define STANDARD_STARTFILE_PREFIX_1 "/opt/mywc/x86_64-w64-mingw32/lib/"
+ #endif
+ #ifndef STANDARD_STARTFILE_PREFIX_2
+ #define STANDARD_STARTFILE_PREFIX_2 ""
+@@ -241,7 +241,7 @@
+ /* For native mingw-version we need to take care that NATIVE_SYSTEM_HEADER_DIR
+    macro contains POSIX-style path.  See bug 52947.  */
+ #undef NATIVE_SYSTEM_HEADER_DIR
+-#define NATIVE_SYSTEM_HEADER_DIR "/mingw/include"
++#define NATIVE_SYSTEM_HEADER_DIR "/opt/mywc/x86_64-w64-mingw32/include"
+ 
+ /* Output STRING, a string representing a filename, to FILE.
+    We canonicalize it to be in Unix format (backslashes are replaced
+--- a/gcc/config.gcc
++++ b/gcc/config.gcc
+@@ -2339,7 +2339,7 @@
+ 			tmake_file="${tmake_file} i386/t-mingw-w32"
+ 			;;
+ 	esac
+-        native_system_header_dir=/mingw/include
++        native_system_header_dir=/opt/mywc/x86_64-w64-mingw32/include
+ 	target_gtfiles="$target_gtfiles \$(srcdir)/config/mingw/winnt.cc"
+ 	target_gtfiles="$target_gtfiles \$(srcdir)/config/mingw/winnt-dll.cc"
+ 	extra_options="${extra_options} mingw/cygming.opt mingw/mingw.opt"

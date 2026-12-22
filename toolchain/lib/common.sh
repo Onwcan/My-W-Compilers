@@ -11,7 +11,7 @@ TARGET=x86_64-w64-mingw32
 
 # The compiled-in install prefix. It doesn't exist on the build machine or on users'
 # PCs: GCC, binutils and gdb find their files relative to their own exe, so the
-# finished folder works from any location.
+# finished folder works from any location. patches/gcc/0001 contains it too.
 PREFIX=/opt/mywc
 
 PKGVERSION=${PKGVERSION:-"My_W_Compilers prototype"}
@@ -36,6 +36,11 @@ BINUTILS_OPTS=(
   --with-pkgversion="$PKGVERSION"
   --with-bugurl="$BUGURL"
 )
+
+# Only for the binutils we ship: no built-in library folders. By default ld would
+# search /usr/local/lib, /lib and /usr/lib, which on Windows are folders on the
+# current drive. gcc passes every folder ld needs with -L.
+SHIPPED_LD_OPTS=(--with-lib-path=:)
 
 HEADERS_OPTS=(
   --with-default-msvcrt=ucrt
@@ -94,9 +99,9 @@ GCC_OPTS=(
   --with-bugurl="$BUGURL"
 )
 
-# gdb and gdbserver: no Python yet. Next: Python from python.org's embeddable
-# package (its DLLs are signed by the Python Software Foundation), for the STL
-# pretty-printers.
+# gdb and gdbserver. gdb gets our own Python (see PYTHON_OPTS) and a start-up file that
+# turns on the pretty-printers for the C++ standard library (gdb/gdbinit.py). The
+# builds add --with-python=$GDB_PYTHON_CONFIG.
 GDB_OPTS=(
   --target="$TARGET"
   --disable-nls
@@ -108,7 +113,7 @@ GDB_OPTS=(
   --disable-gas
   --disable-gprof
   --disable-gprofng
-  --without-python
+  --with-system-gdbinit="$PREFIX/share/mywc/gdbinit.py"
   --without-guile
   --without-expat
   --without-lzma
@@ -116,6 +121,37 @@ GDB_OPTS=(
   --with-pkgversion="$PKGVERSION"
   --with-bugurl="$BUGURL"
 )
+
+# The Python inside gdb: CPython's own source with the patches that MSYS2 maintains for
+# GCC (patches/python), as a static library, so it becomes part of gdb.exe. Python from
+# python.org needs Microsoft's vcruntime140.dll, which a clean Windows doesn't have and
+# which the GPL doesn't let us ship with gdb.
+PYTHON_OPTS=(
+  --disable-shared
+  --disable-test-modules
+  --without-ensurepip
+  # Never use libraries that happen to be installed on the build machine.
+  --with-pkg-config=no
+  # Build every module into the library: there are no .pyd files to load.
+  MODULE_BUILDTYPE=static
+  OPT=-DNDEBUG
+)
+
+# Python modules that need libraries we don't have, or that a debugger doesn't need.
+PYTHON_LEFT_OUT=(_ssl _hashlib _sqlite3 _tkinter _ctypes _curses _curses_panel _dbm
+  _gdbm readline _uuid zlib _bz2 _lzma _zstd _wmi winsound _remote_debugging)
+for m in "${PYTHON_LEFT_OUT[@]}"; do PYTHON_OPTS+=("py_cv_module_$m=n/a"); done
+unset m
+
+# Parts of the standard library that don't work without those modules, or that need a
+# separate python.exe.
+PYTHON_LIB_LEFT_OUT=(test idlelib tkinter turtledemo turtle.py ensurepip venv
+  pydoc_data curses ctypes sqlite3)
+
+# What a program that contains libpython has to link with it: Windows' own libraries,
+# and the stack size that python.exe uses.
+PYTHON_LIBS="-lversion -lshlwapi -lpathcch -lbcrypt -lws2_32 -liphlpapi -lrpcrt4 -lm"
+PYTHON_LIBS+=" -Wl,--stack,4194304"
 
 MAKE_OPTS=(
   --disable-nls
@@ -133,8 +169,12 @@ MINGW_TOOLS=(gendef genidl widl)
 # by binutils, gdb and GCC's LTO plugin) drops it from program links and turns
 # plugin DLLs into static libraries. So -static goes in through a GCC specs file
 # instead (see use_static_specs); libtool passes -specs= on unchanged.
-HOST_CFLAGS="-O2"
-HOST_LDFLAGS="" # set by use_static_specs
+HOST_CFLAGS="-O2"      # use_path_maps adds PATH_MAPS
+HOST_LDFLAGS=""        # set by use_static_specs
+TARGET_CFLAGS="-g -O2" # libraries for users' programs (GCC's default flags)
+PATH_MAPS=""           # set by use_path_maps
+GDB_PYTHON=""          # gdb's Python library and headers; set by parse_args
+GDB_PYTHON_CONFIG=""   # tells gdb's configure about them; set by parse_args
 
 # GMP 6.3.0 and make 4.4.1 predate C23 (GCC 15+'s default), so they are compiled as C17.
 OLD_C_STD="-std=gnu17"
@@ -183,6 +223,8 @@ parse_args() {
     [[ $d != *[[:space:]]* ]] || die "paths with spaces are not supported: $d"
   done
   mkdir -p "$SOURCES" "$WORK"/{build,src,logs,stamps} "$OUT"
+  GDB_PYTHON=$WORK/gdb-python
+  GDB_PYTHON_CONFIG=$GDB_PYTHON/python-config.sh
   : >>"$WORK/timings.txt"
 }
 
@@ -251,8 +293,10 @@ extract_one() {
   for p in "$TOOLCHAIN_DIR/patches/$name"/*.patch; do
     [[ -e $p ]] || continue
     log "patch $name: $(basename "$p")"
-    patch -d "$dir" -p1 --forward --batch <"$p"
+    patch -d "$dir" -p1 --forward --batch --binary <"$p"
   done
+  # The Python patches change configure.ac.
+  if [[ $name == python ]]; then (cd "$dir" && autoconf -f); fi
   touch "$WORK/stamps/extract-$name"
 }
 
@@ -301,6 +345,9 @@ fresh_build_dir() {
   cd "$d"
 }
 
+# Prints a component's source folder relative to the current (build) folder.
+srcdir_of() { realpath --relative-to="$PWD" "$(src "$1")"; }
+
 # Removes a component's build folder once it is installed (saves disk space in CI).
 drop_build_dir() {
   ((KEEP_BUILD)) && return 0
@@ -337,6 +384,32 @@ use_static_specs() {
   HOST_LDFLAGS="-specs=$1/static.specs"
 }
 
+# use_path_maps DIR: keeps the build machine's folders out of everything we ship.
+# Without it, assertion messages and debug info contain paths such as
+# /home/runner/work/... DIR is $WORK as the host compiler sees it.
+use_path_maps() {
+  PATH_MAPS="-ffile-prefix-map=$1/src/= -ffile-prefix-map=$1/build/="
+  HOST_CFLAGS+=" $PATH_MAPS"
+  TARGET_CFLAGS+=" $PATH_MAPS"
+}
+
+# hide_build_options: run in GCC's build folder. "gcc -v" prints the configure line,
+# with the build machine's type and folders. This replaces it with the options that
+# describe the compiler (share/mywc/toolchain-info.txt says how it was built).
+hide_build_options() {
+  local o line=configure
+  make configure-gcc
+  for o in --host="$TARGET" --prefix="$PREFIX" "${GCC_OPTS[@]}"; do
+    [[ $o == *[[:space:]]* ]] && o="'$o'"
+    line+=" $o"
+  done
+  {
+    printf 'static const char configuration_arguments[] = "%s";\n' "$line"
+    grep -v '^static const char configuration_arguments' gcc/configargs.h
+  } >gcc/configargs.h.new
+  mv gcc/configargs.h.new gcc/configargs.h
+}
+
 # install_default_manifest WINDRES LIBDIR: builds the default-manifest.o that GCC
 # links into every program. mingw-w64 doesn't ship one (WinLibs and MSYS2 take it
 # from a separate project), so the toolchain makes its own.
@@ -361,6 +434,77 @@ collect_runtime_dlls() {
 }
 
 # ---------------------------------------------------------------------------
+# Python for gdb
+# ---------------------------------------------------------------------------
+
+# "3.14" for version 3.14.11.
+python_series() { src_entry python && printf '%s\n' "${SRC_VERSION%.*}"; }
+
+# install_python_library DIR: run in Python's build folder. Installs the static
+# library, its headers and the script that gdb's configure asks for compiler options.
+# DIR is $GDB_PYTHON as the host compiler sees it.
+install_python_library() {
+  local dir=$1 series f name libs=''
+  series=$(python_series)
+  rm -rf "$GDB_PYTHON"
+  mkdir -p "$GDB_PYTHON/lib"
+  cp "libpython$series.a" "$GDB_PYTHON/lib/"
+  # The code that some modules bring along (libmpdec for decimal, expat for XML, HACL*
+  # for hashes) is in libraries of its own.
+  while IFS= read -r f; do
+    cp "$f" "$GDB_PYTHON/lib/"
+    name=${f##*/lib}
+    libs+=" -l${name%.a}"
+  done < <(find Modules -name 'lib*.a' | sort)
+  libs="-lpython$series -Wl,--start-group$libs -Wl,--end-group $PYTHON_LIBS"
+  cp -R "$(src python)/Include" "$GDB_PYTHON/include"
+  cp pyconfig.h "$GDB_PYTHON/include/"
+  # gdb's configure runs this as: SCRIPT .../python-config.py --OPTION. With the
+  # exec-prefix, gdb looks for lib/pythonX.Y next to its own bin folder.
+  cat >"$GDB_PYTHON_CONFIG" <<EOF
+#!/bin/sh
+case \$2 in
+  --includes) echo "-I$dir/include" ;;
+  --ldflags) echo "-L$dir/lib $libs" ;;
+  --exec-prefix) echo "$PREFIX" ;;
+  *) exit 1 ;;
+esac
+EOF
+  chmod +x "$GDB_PYTHON_CONFIG"
+}
+
+# install_python_stdlib ROOT: Python's standard library, without the parts that can't
+# work in gdb. It goes to lib/pythonX.Y, where gdb's Python looks for it.
+install_python_stdlib() {
+  local root=$1 dir n
+  dir=$root/lib/python$(python_series)
+  rm -rf "$dir"
+  mkdir -p "$root/lib"
+  cp -R "$(src python)/Lib" "$dir"
+  for n in "${PYTHON_LIB_LEFT_OUT[@]}"; do rm -rf "${dir:?}/$n"; done
+  find "$dir" -name __pycache__ -type d -prune -exec rm -rf {} +
+  # Python warns at start-up when this folder is missing.
+  mkdir -p "$dir/lib-dynload"
+  echo "Python looks for .pyd modules here. All of gdb's modules are inside gdb.exe." \
+    >"$dir/lib-dynload/README.txt"
+  # The sysconfig module reads this file. The original lists the build machine's
+  # compiler and folders, for building extension modules; gdb's Python has no use for
+  # that.
+  echo "build_time_vars = {}" >"$dir/_sysconfigdata__win32_.py"
+}
+
+# compile_python_files ROOT PYTHON [ENV OPTIONS...]: precompiles every Python file, so
+# that gdb starts fast even when it can't write to its own folder. "unchecked-hash"
+# files stay valid whatever date the unpacked files get. Runs inside ROOT, so the
+# compiled files contain relative paths only.
+compile_python_files() {
+  local root=$1 python=$2
+  shift 2
+  (cd "$root" && env "$@" "$python" -m compileall -q --invalidation-mode unchecked-hash \
+    "lib/python$(python_series)" share/gdb/python share/gcc-*/python)
+}
+
+# ---------------------------------------------------------------------------
 # Finishing the toolchain
 # ---------------------------------------------------------------------------
 
@@ -372,13 +516,36 @@ strip_binaries() {
   done < <(find "$root" -type f \( -iname '*.exe' -o -iname '*.dll' \) -print0)
 }
 
-# strip_static_libs STRIP DIR: removes the debug info from every static library
-# under DIR, as WinLibs does for libstdc++ (libstdc++.a: 38.9 MB -> 7.8 MB; all
-# libraries: 215 MB -> 151 MB). Users' own -g builds keep their debug info, also
-# for the template code from the C++ headers.
+# strip_static_libs STRIP DIR: removes the debug info from every static library and
+# start-up object under DIR, as WinLibs does for libstdc++ (libstdc++.a: 38.9 MB ->
+# 7.8 MB; all libraries: 215 MB -> 151 MB). Users' own -g builds keep their debug
+# info, also for the template code from the C++ headers.
 strip_static_libs() {
   local strip=$1 root=$2
-  find "$root" -type f -name '*.a' -exec "$strip" --strip-debug --enable-deterministic-archives {} +
+  find "$root" -type f \( -name '*.a' -o -name '*.o' \) \
+    -exec "$strip" --strip-debug --enable-deterministic-archives {} +
+}
+
+# remove_unix_files DIR: removes installed files that are no use on Windows, so that
+# everything we ship runs natively:
+#   - shell scripts (gdb-add-index, gstack, and GCC's install-tools with fixincl.exe,
+#     which needs a shell and sed)
+#   - libtool's .la files, which only contain folders of the build machine
+#   - gdb's settings and system call lists for Linux and BSD programs
+#   - GCC's script that loads the pretty-printers; gdb/gdbinit.py replaces it
+remove_unix_files() {
+  local root=$1
+  rm -f "$root/bin/gdb-add-index" "$root/bin/gstack" "$root/bin/gcore"
+  rm -rf "$root"/lib/gcc/*/*/install-tools "$root"/libexec/gcc/*/*/install-tools
+  rm -rf "$root/share/gdb/system-gdbinit" "$root/share/gdb/syscalls"
+  rm -f "$root"/lib/*-gdb.py
+  find "$root" -type f -name '*.la' -delete
+}
+
+# install_gdbinit ROOT: gdb's start-up file.
+install_gdbinit() {
+  mkdir -p "$1/share/mywc"
+  cp "$TOOLCHAIN_DIR/gdb/gdbinit.py" "$1/share/mywc/gdbinit.py"
 }
 
 install_licenses() {
@@ -401,6 +568,9 @@ install_licenses() {
   cp "$(src mingw-w64)/mingw-w64-tools/gendef/COPYING" "$root/share/licenses/mingw-w64/gendef_COPYING"
   cp "$(src mingw-w64)/mingw-w64-tools/genidl/COPYING" "$root/share/licenses/mingw-w64/genidl_COPYING"
   cp "$(src gcc)/COPYING.LIB" "$root/share/licenses/mingw-w64/widl_COPYING.LIB"
+  # Code from other projects inside Python (expat, libmpdec, HACL*, mimalloc, ...).
+  cp "$(src python)/Doc/license.rst" "$root/share/licenses/python/included-software.rst"
+  cp "$(src python)/Modules/expat/COPYING" "$root/share/licenses/python/expat_COPYING"
 }
 
 # write_info ROOT KIND HOST_COMPILER_DESCRIPTION

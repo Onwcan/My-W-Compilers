@@ -34,6 +34,33 @@ Setting up GCC on Windows is harder than it should be:
 My_W_Compilers fixes these with one installer, one well-chosen GCC variant and good
 defaults. It never turns off or works around a Windows security feature.
 
+## Fully native
+
+My_W_Compilers is a native Windows C and C++ toolchain. This is a fixed rule of the
+project, and every build is tested against it:
+
+- Every program in it is a native x64 Windows program that runs directly on Windows,
+  and it builds native x64 Windows programs (GCC's name for both:
+  `x86_64-w64-mingw32`).
+- The C runtime is UCRT, which is part of Windows.
+- Nothing else has to be installed: no WSL, Linux, MSYS2, Cygwin, Git, Python, Visual
+  Studio or Visual C++ runtime.
+- What doesn't come with Windows is inside the toolchain. gdb's Python, for example,
+  is built into `gdb.exe`, and it ignores any other Python on the PC.
+
+Where we build the toolchain and where you use it are two separate things:
+
+| | Build environment | Runtime environment |
+|---|---|---|
+| What it is | GitHub's servers, where GCC and the other tools are compiled | your PC, where you use them |
+| System | Linux for releases; Windows with MSYS2 for a second build that checks the first | Windows 11 x64 |
+| Needs | a compiler, make, autoconf and other build tools | only the toolchain folder |
+| Who sees it | people who work on this repository | everyone |
+
+Compiling GCC on Linux is faster, and that is the only reason we do it. The result
+contains no Linux programs and no files or folders from the build machine; the tests
+check this too. If you want to build the toolchain yourself, you can do it on Windows.
+
 ## Planned usage
 
 ```powershell
@@ -88,15 +115,16 @@ toolchain options and build times before the real code is written.
 
 ## The toolchain
 
-The GCC toolchain is built from pinned, checksummed source tarballs, in two ways
-that Phase 0 compares: a Canadian cross build on Linux and a native build with
-MSYS2. Both run on GitHub Actions, and their results go through the same tests on a
-Windows runner.
+The GCC toolchain is built from pinned, checksummed source tarballs. Our releases
+come from a cross build on Linux. A second build on Windows, with MSYS2, checks it
+and is there for anyone who wants to build from source on Windows. Both run on GitHub
+Actions, and their results go through the same tests on Windows.
 
 - GCC 16.2.0 (C, C++, LTO), POSIX threads, SEH exceptions, UCRT
 - binutils 2.47
 - mingw-w64 14.0.0, with its tools gendef, genidl and widl
-- gdb 18.1 and gdbserver
+- gdb 18.1 with Python 3.14.11 built in, and gdbserver. gdb shows C++ library types
+  such as `std::string`, `std::vector` and `std::map` as readable values.
 - GNU make 4.4.1
 
 Every exe it ships needs only Windows' own DLLs and has a UTF-8 manifest. Details,
@@ -105,7 +133,7 @@ and how to run a build: [toolchain/README.md](toolchain/README.md).
 ## Repository layout
 
 ```
-toolchain/           the GCC toolchain build: scripts, pinned sources, manifests, tests
+toolchain/           the GCC toolchain build: scripts, pinned sources, patches, tests
 .github/workflows/   CI: the two toolchain builds (started by hand) and their tests
 LICENSE              Apache License 2.0
 ```
@@ -125,10 +153,10 @@ that end up inside the programs you build, such as the default manifest, use
 [0BSD](https://spdx.org/licenses/0BSD.html) instead, so you never need to ship our
 notice. Each of them says so in an SPDX line.
 
-The toolchain keeps its components' own licenses: GPL-3.0-or-later for GCC,
-binutils, gdb, make, gendef and genidl, LGPL-2.1-or-later for widl, and permissive
-licenses for the mingw-w64 headers and runtime. Their texts ship in the toolchain's
-`share/licenses` folder. Programs you compile are not bound by the GPL, thanks to
-the GCC Runtime Library Exception. They may contain winpthreads (mingw-w64's POSIX
-thread library), whose MIT-style license asks for its short notice to ship with the
-program; `mywc notices` will write that file for you.
+The toolchain keeps its components' own licenses: GPL-3.0-or-later for GCC, binutils,
+gdb, make, gendef and genidl, LGPL-2.1-or-later for widl, PSF-2.0 for Python, and
+permissive licenses for the mingw-w64 headers and runtime. Their texts ship in the
+toolchain's `share/licenses` folder. Programs you compile are not bound by the GPL,
+thanks to the GCC Runtime Library Exception. They may contain winpthreads (mingw-w64's
+POSIX thread library), whose MIT-style license asks for its short notice to ship with
+the program; `mywc notices` will write that file for you.

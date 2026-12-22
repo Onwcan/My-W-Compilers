@@ -3,15 +3,23 @@
   Tests a finished toolchain folder (the one that holds bin\gcc.exe).
 
 .DESCRIPTION
-  Checks the tool versions, that the shipped exes need no DLLs besides Windows'
-  own, all carry the UTF-8 manifest and contain no libraries from the build PC,
-  that the static libraries have no debug info, and compiles and runs small C and
-  C++ programs (static and dynamic linking, threads, exceptions, OpenMP, LTO,
-  precompiled headers, make and gdb).
+  Checks the tool versions, and that the toolchain is fully native and
+  self-contained: only x64 Windows programs, no DLLs besides Windows' own and the
+  shipped ones, UCRT as the C runtime, no libraries or folders from the build
+  machine, and no other compiler's folders searched. Also that every exe has the
+  UTF-8 manifest and that the static libraries have no debug info.
+  Then compiles and runs small C and C++ programs (static and dynamic linking,
+  threads, exceptions, OpenMP, LTO, precompiled headers, make and gdb), and checks
+  gdb's built-in Python and its pretty-printers for the C++ standard library.
   Also tries mingw-w64's tools (gendef, genidl, widl) and checks that every
   component's license files are there.
 
   Works in Windows PowerShell 5.1 and PowerShell 7. Exits with 1 if a test fails.
+
+.PARAMETER CleanPC
+  Also fails if this isn't a clean Windows 11 PC: a client edition without
+  compilers, MSYS2, Cygwin, WSL distributions, Python, Git or the Visual C++
+  runtime. For release candidates (see README.md).
 
 .EXAMPLE
   .\run-tests.ps1 -Toolchain C:\t\mingw64 -Work C:\t\test-work
@@ -19,7 +27,8 @@
 param(
     [Parameter(Mandatory = $true)] [string] $Toolchain,
     [Parameter(Mandatory = $true)] [string] $Work,
-    [string] $Summary = $env:GITHUB_STEP_SUMMARY
+    [string] $Summary = $env:GITHUB_STEP_SUMMARY,
+    [switch] $CleanPC
 )
 
 $ErrorActionPreference = 'Stop'
@@ -35,10 +44,17 @@ $Work = (Resolve-Path $Work).Path
 $tmp = Join-Path $Work 'tmp'
 New-Item -ItemType Directory -Force $tmp | Out-Null
 
-# Only this toolchain and Windows itself on PATH (CI runners have other GCCs).
+# Only this toolchain and Windows itself on PATH (CI runners have other GCCs), and no
+# variables that point compilers, make or Python to other folders.
+$originalPath = $env:PATH
 $env:PATH = "$bin;$env:SystemRoot\System32;$env:SystemRoot"
 $env:TMP = $tmp
 $env:TEMP = $tmp
+foreach ($name in @('CPATH', 'C_INCLUDE_PATH', 'CPLUS_INCLUDE_PATH', 'LIBRARY_PATH', 'COMPILER_PATH',
+        'GCC_EXEC_PREFIX', 'CC', 'CXX', 'CFLAGS', 'CXXFLAGS', 'LDFLAGS', 'MAKEFLAGS', 'SHELL', 'MSYSTEM',
+        'PYTHONHOME', 'PYTHONPATH')) {
+    Remove-Item "Env:$name" -ErrorAction SilentlyContinue
+}
 
 $results = New-Object System.Collections.Generic.List[object]
 
@@ -107,15 +123,75 @@ function Get-Imports([string] $File) {
     [regex]::Matches($r.Output, 'DLL Name:\s*(\S+)') | ForEach-Object { $_.Groups[1].Value.ToLowerInvariant() }
 }
 
-# True for a DLL that Windows provides: a file in System32, or an API set name.
+# DLLs that are part of every Windows 11, and that the toolchain and its programs may
+# use. This is a list and not a look into System32, because developer tools add files
+# there (vcruntime140.dll, for example). msvcrt.dll, the old C runtime, is missing on
+# purpose: everything uses UCRT (the api-ms-win-crt-* names).
+$windowsDlls = @('advapi32.dll', 'bcrypt.dll', 'iphlpapi.dll', 'kernel32.dll', 'rpcrt4.dll', 'user32.dll',
+    'version.dll', 'ws2_32.dll')
 function Test-SystemDll([string] $Dll) {
-    if ($Dll -like 'api-ms-win-*' -or $Dll -like 'ext-ms-*') { return $true }
-    return Test-Path (Join-Path "$env:SystemRoot\System32" $Dll)
+    return ($Dll -like 'api-ms-win-*') -or ($windowsDlls -contains $Dll)
 }
 
 function Test-HasText([string] $File, [string] $Text) {
     $bytes = [IO.File]::ReadAllBytes($File)
     return [Text.Encoding]::ASCII.GetString($bytes).Contains($Text)
+}
+
+# What kind of program a file is, from its first bytes: 'x64', 'not a Windows program'
+# or the machine number of another Windows program type.
+function Get-ProgramKind([string] $File) {
+    $r = New-Object IO.BinaryReader ([IO.File]::OpenRead($File))
+    try {
+        $size = $r.BaseStream.Length
+        if ($size -lt 64 -or $r.ReadUInt16() -ne 0x5A4D) { return 'not a Windows program' }
+        $r.BaseStream.Position = 0x3C
+        $pe = $r.ReadUInt32()
+        if ($pe + 6 -gt $size) { return 'not a Windows program' }
+        $r.BaseStream.Position = $pe
+        if ($r.ReadUInt32() -ne 0x4550) { return 'not a Windows program' }
+        $machine = $r.ReadUInt16()
+        if ($machine -eq 0x8664) { return 'x64' }
+        return 'machine 0x{0:X4}' -f $machine
+    } finally { $r.Dispose() }
+}
+
+# The first two bytes of a file as text ('' for a shorter file).
+function Get-Magic([string] $File) {
+    $f = [IO.File]::OpenRead($File)
+    try {
+        $b = New-Object byte[] 2
+        if ($f.Read($b, 0, 2) -lt 2) { return '' }
+        return [Text.Encoding]::ASCII.GetString($b)
+    } finally { $f.Dispose() }
+}
+
+# Joins up to 12 problems for a result line.
+function Format-List([string[]] $Items) {
+    $text = ($Items | Select-Object -First 12) -join ', '
+    if ($Items.Count -gt 12) { $text += " and $($Items.Count - 12) more" }
+    return $text
+}
+
+# Everything that keeps this PC from counting as a clean Windows 11.
+function Get-CleanPCProblems {
+    $os = Get-CimInstance Win32_OperatingSystem
+    if ($os.ProductType -ne 1 -or [int] $os.BuildNumber -lt 22000) { "not Windows 11: $($os.Caption)" }
+    $env:PATH = $originalPath
+    try {
+        # Windows itself has a python.exe that opens the Store, and WSL's bash.exe.
+        foreach ($c in Get-Command @('gcc', 'g++', 'cc', 'clang', 'cl', 'make', 'mingw32-make', 'cmake', 'ninja',
+                'gdb', 'git', 'python', 'python3', 'py', 'perl', 'bash', 'sh') -CommandType Application -All -ErrorAction SilentlyContinue) {
+            if ($c.Source -notlike '*\Microsoft\WindowsApps\*' -and $c.Source -notlike "$env:SystemRoot\*") { "on PATH: $($c.Source)" }
+        }
+    } finally { $env:PATH = "$bin;$env:SystemRoot\System32;$env:SystemRoot" }
+    foreach ($d in @('C:\msys64', 'C:\msys32', 'C:\MinGW', 'C:\mingw64', 'C:\cygwin', 'C:\cygwin64',
+            "$env:ProgramFiles\Git", "$env:ProgramFiles\LLVM", "$env:ProgramFiles\Microsoft Visual Studio",
+            "${env:ProgramFiles(x86)}\Microsoft Visual Studio", "${env:ProgramFiles(x86)}\Windows Kits\10\Include",
+            "$env:SystemRoot\System32\vcruntime140.dll")) {
+        if (Test-Path $d) { "found: $d" }
+    }
+    if (Get-ChildItem 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Lxss' -ErrorAction SilentlyContinue) { 'a WSL distribution' }
 }
 
 # Compiles with the given tool and arguments, then runs the result and checks
@@ -129,6 +205,13 @@ function Test-Program([string] $Name, [string] $Compiler, [string[]] $CompileArg
 }
 
 Copy-Item (Join-Path $src '*') $Work -Force
+
+# --- 0. Clean PC (release candidates only) -----------------------------------
+if ($CleanPC) {
+    $problems = @(Get-CleanPCProblems | Sort-Object -Unique)
+    Add-Result 'clean Windows 11 PC' ($problems.Count -eq 0) $(
+        if ($problems.Count -eq 0) { 'no development tools or Visual C++ runtime found' } else { Format-List $problems })
+}
 
 # --- 1. Versions -------------------------------------------------------------
 foreach ($t in @(
@@ -148,18 +231,70 @@ $v = Invoke-Proc (Tool 'gcc.exe') @('-v')
 $cfg = ([regex]::Match($v.Output, 'Configured with: .*')).Value
 Write-Host $cfg
 
-# --- 2. The shipped exes need only Windows' own DLLs -------------------------
+# --- 2. Fully native and self-contained --------------------------------------
 $exes = @(Get-ChildItem (Join-Path $Toolchain 'bin'), (Join-Path $Toolchain 'libexec') -Recurse -Filter '*.exe' -File)
-$notSystem = @{}
-foreach ($f in $exes) {
+$allFiles = @(Get-ChildItem $Toolchain -Recurse -File)
+$programs = @($allFiles | Where-Object { @('.exe', '.dll', '.pyd') -contains $_.Extension })
+
+# Only x64 Windows programs: no Linux programs anywhere, and no shell scripts where
+# the tools are.
+$notNative = @($programs | ForEach-Object {
+        $kind = Get-ProgramKind $_.FullName
+        if ($kind -ne 'x64') { "$($_.Name): $kind" }
+    })
+$notNative += @($allFiles | Where-Object { $_.Extension -ne '.py' } | ForEach-Object {
+        $magic = Get-Magic $_.FullName
+        $toolFolder = $_.FullName -like "$bin\*" -or $_.FullName -like "$Toolchain\libexec\*"
+        if ($magic -eq ([char] 0x7F + 'E')) { "$($_.Name): Linux program" }
+        elseif ($magic -eq '#!' -and $toolFolder) { "$($_.Name): script" }
+    })
+Add-Result 'only native x64 Windows programs' ($notNative.Count -eq 0) $(
+    if ($notNative.Count -eq 0) { "$($programs.Count) programs and DLLs, $($allFiles.Count) files checked" } else { Format-List $notNative })
+
+# Every DLL that is needed is part of Windows 11 or in bin.
+$notFound = @{}
+foreach ($f in $programs) {
     foreach ($dll in Get-Imports $f.FullName) {
-        if (-not (Test-SystemDll $dll)) {
-            $notSystem["$($f.Name) -> $dll"] = $true
-        }
+        if (-not (Test-SystemDll $dll) -and -not (Test-Path (Join-Path $bin $dll))) { $notFound["$($f.Name) -> $dll"] = $true }
     }
 }
-Add-Result 'shipped exes need only Windows DLLs' ($notSystem.Count -eq 0) $(
-    if ($notSystem.Count -eq 0) { "$($exes.Count) exes checked" } else { ($notSystem.Keys | Sort-Object) -join ', ' })
+Add-Result 'no DLLs needed besides Windows 11 and ours' ($notFound.Count -eq 0) $(
+    if ($notFound.Count -eq 0) { "$($programs.Count) programs and DLLs checked" } else { Format-List @($notFound.Keys | Sort-Object) })
+
+# The exes are static: of our own DLLs they may need none.
+$notStatic = @($exes | ForEach-Object {
+        foreach ($dll in Get-Imports $_.FullName) { if (-not (Test-SystemDll $dll)) { "$($_.Name) -> $dll" } }
+    } | Sort-Object -Unique)
+Add-Result 'shipped exes are static' ($notStatic.Count -eq 0) $(
+    if ($notStatic.Count -eq 0) { "$($exes.Count) exes checked" } else { Format-List $notStatic })
+
+# No folders or names of the build machine, in any file but the build report and the
+# manuals.
+$buildTraces = New-Object regex ('/home/runner|/home/[a-z]+/mywc|/mnt/[a-z]/|[\\/]_temp[\\/]|host-deps|static\.specs|msys64|/ucrt64|linux-gnu',
+    [Text.RegularExpressions.RegexOptions]::Compiled)
+$latin1 = [Text.Encoding]::GetEncoding(28591)
+$traces = @($allFiles | Where-Object { $_.FullName -notmatch '\\share\\(info|man|licenses|mywc)\\' } | ForEach-Object {
+        $m = $buildTraces.Match($latin1.GetString([IO.File]::ReadAllBytes($_.FullName)))
+        if ($m.Success) { "$($_.Name): $($m.Value)" }
+    })
+Add-Result 'no traces of the build machine' ($traces.Count -eq 0) $(
+    if ($traces.Count -eq 0) { "$($allFiles.Count) files checked" } else { Format-List $traces })
+
+# gcc and ld search only the toolchain. /opt/mywc is the compiled-in prefix, a folder
+# that doesn't exist on users' PCs.
+$searched = @()
+$sd = Invoke-Proc (Tool 'gcc.exe') @('-print-search-dirs')
+foreach ($m in [regex]::Matches($sd.Output, '(?m)^(?:install: |programs: =|libraries: =)(.*?)\r?$')) { $searched += $m.Groups[1].Value -split ';' }
+$inc = Invoke-Proc (Tool 'g++.exe') @('-E', '-v', 'hello.cpp', '-o', 'search.ii')
+$searched += @([regex]::Matches($inc.Output, 'ignoring (?:nonexistent|duplicate) directory "([^"]+)"') | ForEach-Object { $_.Groups[1].Value })
+$list = [regex]::Match($inc.Output, '(?s)search starts here:(.*?)End of search list').Groups[1].Value
+$searched += @($list -split '\r?\n' | Where-Object { $_ -match '^ ' } | ForEach-Object { $_.Trim() })
+$ldScript = Invoke-Proc (Tool 'ld.exe') @('--verbose')
+$searched += @([regex]::Matches($ldScript.Output, 'SEARCH_DIR\("=?([^"]+)"\)') | ForEach-Object { $_.Groups[1].Value })
+$searched = @($searched | Where-Object { $_ } | ForEach-Object { if ($_ -like '/opt/mywc*') { $_ } else { [IO.Path]::GetFullPath($_) } } | Sort-Object -Unique)
+$outside = @($searched | Where-Object { $_ -notlike '/opt/mywc*' -and $_ -notlike "$Toolchain\*" })
+Add-Result 'gcc and ld search only the toolchain' ($outside.Count -eq 0 -and $searched.Count -ge 5) $(
+    if ($outside.Count -eq 0) { "$($searched.Count) folders checked" } else { Format-List $outside })
 
 # --- 3. UTF-8 manifest in every shipped exe ----------------------------------
 # It lets the tools open paths with letters outside the Windows ANSI code page.
@@ -198,7 +333,7 @@ Test-Program 'C static (long double, recursion)' 'gcc.exe' `
 if (Test-Path (Join-Path $Work 'hello_c.exe')) {
     $imports = @(Get-Imports (Join-Path $Work 'hello_c.exe'))
     $sys = @($imports | Where-Object { -not (Test-SystemDll $_) })
-    Add-Result 'C static exe needs only Windows DLLs' ($sys.Count -eq 0) ($imports -join ', ')
+    Add-Result 'C static exe needs only Windows 11 DLLs' ($sys.Count -eq 0) ($imports -join ', ')
     Add-Result 'default manifest in programs (longPathAware)' (Test-HasText (Join-Path $Work 'hello_c.exe') 'longPathAware') 'from default-manifest.o'
 }
 
@@ -258,8 +393,29 @@ if ($g.Exit -ne 0) {
     $stops = ($d.Output -split '\r?\n' | Where-Object { $_ -match '^#0|Breakpoint 1,' }) -join ' | '
     Add-Result 'gdb stops at a breakpoint' ($d.Output -match 'depth \(n=100\)') "$stops; $(Format-Exit $d.Exit)"
 }
-$py = Invoke-Proc (Tool 'gdb.exe') @('-nx', '-batch', '-ex', 'python print("python ok")')
-Write-Host ("gdb Python (expected missing for now): {0}" -f ($py.Output.Trim() -replace '\r?\n', ' | '))
+
+# gdb's own Python, with variables set that belong to another Python (PYTHONHOME alone
+# stops a Python that reads it from starting). -nh: don't read the user's .gdbinit.
+$env:PYTHONHOME = 'C:\no-such-python'
+$env:PYTHONPATH = 'C:\no-such-python\lib'
+$py = Invoke-Proc (Tool 'gdb.exe') @('-nh', '-batch', '-x', 'gdb_python.py')
+Remove-Item Env:PYTHONHOME, Env:PYTHONPATH
+$pyExpected = @('version: 3.14.', 'folders outside the toolchain: none', "modules that don't load: none",
+    'sha256: ba7816bf8f01cfea', 'subprocess: works')
+Add-Result 'gdb Python works and uses only the toolchain' ($py.Exit -eq 0 -and (Test-Contains $py.Output $pyExpected)) `
+    ("{0} ms; {1}; {2}" -f $py.Ms, (Format-Exit $py.Exit), ($py.Output.Trim() -replace '\r?\n', ' | '))
+
+$g = Invoke-Proc (Tool 'g++.exe') @('-g', '-O0', '-static', 'printers.cpp', '-o', 'printers.exe')
+if ($g.Exit -ne 0) {
+    Add-Result 'gdb shows C++ library values' $false "compile failed: $($g.Output.Trim())"
+} else {
+    $d = Invoke-Proc (Tool 'gdb.exe') @('-nh', '-batch', '-ex', 'break stop_here', '-ex', 'run', '-ex', 'up',
+        '-ex', 'print word', '-ex', 'print numbers', '-ex', 'print ages', '-ex', 'print *owned', '-ex', 'kill', 'printers.exe')
+    $shown = @('$1 = "hello"', '$2 = std::vector of length 3, capacity 3 = {1, 2, 3}',
+        '$3 = std::map with 2 elements = {["one"] = 1, ["two"] = 2}', '$4 = 42')
+    Add-Result 'gdb shows C++ library values' (Test-Contains $d.Output $shown) `
+        ((@($d.Output -split '\r?\n' | Where-Object { $_ -match '^\$|rror' }) -join ' | ') + "; $(Format-Exit $d.Exit)")
+}
 
 # --- 8. mingw-w64 tools ------------------------------------------------------
 # gendef: lists a DLL's exports (the first step of making an import library).
@@ -297,14 +453,14 @@ if (Test-Tool 'widl.exe' 'widl compiles an .idl file') {
 # The GPL and LGPL require the license texts to ship with the binaries.
 $lic = Join-Path $Toolchain 'share\licenses'
 $missingLic = @()
-foreach ($n in @('gcc', 'binutils', 'mingw-w64', 'gdb', 'make', 'gmp', 'mpfr', 'mpc', 'isl')) {
+foreach ($n in @('gcc', 'binutils', 'mingw-w64', 'gdb', 'make', 'gmp', 'mpfr', 'mpc', 'isl', 'python')) {
     if (@(Get-ChildItem (Join-Path $lic $n) -File -ErrorAction SilentlyContinue).Count -eq 0) { $missingLic += $n }
 }
 foreach ($n in @('winpthreads_COPYING', 'gendef_COPYING', 'genidl_COPYING', 'widl_COPYING.LIB')) {
     if (-not (Test-Path (Join-Path $lic "mingw-w64\$n"))) { $missingLic += "mingw-w64\$n" }
 }
 Add-Result 'license files for every component' ($missingLic.Count -eq 0) $(
-    if ($missingLic.Count -eq 0) { '9 components, plus winpthreads, gendef, genidl and widl' } else { "missing: $($missingLic -join ', ')" })
+    if ($missingLic.Count -eq 0) { '10 components, plus winpthreads, gendef, genidl and widl' } else { "missing: $($missingLic -join ', ')" })
 
 # --- Report ------------------------------------------------------------------
 $failed = @($results | Where-Object { -not $_.Pass })
@@ -317,7 +473,7 @@ if ($Summary) {
         $mark = if ($r.Pass) { 'pass' } else { '**FAIL**' }
         $lines += "| $($r.Test) | $mark | $($r.Detail -replace '\|', '/') |"
     }
-    $lines += '', "gdb Python: $($py.Output.Trim() -replace '\r?\n', ' ')", '', "``$cfg``"
+    $lines += '', "``$cfg``"
     Add-Content -Path $Summary -Value $lines -Encoding UTF8
 }
 
