@@ -259,14 +259,19 @@ sha256_of() { sha256sum "$1" | cut -d' ' -f1; }
 # Makes sure one tarball is in $SOURCES and matches its pinned SHA-256.
 fetch_one() {
   src_entry "$1"
-  local path=$SOURCES/$SRC_FILE got
+  local path=$SOURCES/$SRC_FILE got url
   if [[ ! -f $path ]]; then
     ((OFFLINE)) && die "$SRC_FILE is missing from $SOURCES (offline mode)"
-    log "download $SRC_URL"
-    curl --fail --location --silent --show-error --retry 3 --retry-delay 10 \
-      --proto '=https' --proto-redir '=https' --tlsv1.2 \
-      --output "$path.part" "$SRC_URL"
-    mv "$path.part" "$path"
+    for url in $SRC_URL; do
+      log "download $url"
+      if curl --fail --location --silent --show-error --connect-timeout 30 \
+        --retry 3 --retry-delay 10 --proto '=https' --proto-redir '=https' --tlsv1.2 \
+        --output "$path.part" "$url"; then
+        mv "$path.part" "$path"
+        break
+      fi
+    done
+    [[ -f $path ]] || die "could not download $SRC_FILE"
   fi
   got=$(sha256_of "$path")
   if [[ $SRC_SHA256 == TODO ]]; then
@@ -496,11 +501,14 @@ install_python_stdlib() {
 # compile_python_files ROOT PYTHON [ENV OPTIONS...]: precompiles every Python file, so
 # that gdb starts fast even when it can't write to its own folder. "unchecked-hash"
 # files stay valid whatever date the unpacked files get. Runs inside ROOT, so the
-# compiled files contain relative paths only.
+# compiled files contain relative paths only. In the native build, PYTHON itself runs
+# from ROOT's library: -B stops it from saving the modules it loads with full paths,
+# and -f replaces any compiled file that is already there.
 compile_python_files() {
   local root=$1 python=$2
   shift 2
-  (cd "$root" && env "$@" "$python" -m compileall -q --invalidation-mode unchecked-hash \
+  (cd "$root" && env "$@" "$python" -B -m compileall -f -q \
+    --invalidation-mode unchecked-hash \
     "lib/python$(python_series)" share/gdb/python share/gcc-*/python)
 }
 

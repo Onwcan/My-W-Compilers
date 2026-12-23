@@ -95,10 +95,10 @@ let us ship it with gdb.
 
 ## Sources
 
-`sources.txt` lists every tarball with its download URL and SHA-256. The build
-stops if a file doesn't match, or if an entry is still `TODO`. Patches are in
-`patches/<name>/*.patch` and are applied in name order; each one starts with the reason
-for it.
+`sources.txt` lists every tarball with its SHA-256 and one or more download addresses,
+which are tried in order. The build stops if a file doesn't match, or if an entry is
+still `TODO`. Patches are in `patches/<name>/*.patch` and are applied in name order;
+each one starts with the reason for it.
 
 ## Running a build
 

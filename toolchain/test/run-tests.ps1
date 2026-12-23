@@ -275,10 +275,11 @@ $buildTraces = New-Object regex ('/home/runner|/home/[a-z]+/mywc|/mnt/[a-z]/|[\\
 $latin1 = [Text.Encoding]::GetEncoding(28591)
 $traces = @($allFiles | Where-Object { $_.FullName -notmatch '\\share\\(info|man|licenses|mywc)\\' } | ForEach-Object {
         $m = $buildTraces.Match($latin1.GetString([IO.File]::ReadAllBytes($_.FullName)))
-        if ($m.Success) { "$($_.Name): $($m.Value)" }
+        if ($m.Success) { "$($_.FullName.Substring($Toolchain.Length).TrimStart('\')): $($m.Value)" }
     })
 Add-Result 'no traces of the build machine' ($traces.Count -eq 0) $(
-    if ($traces.Count -eq 0) { "$($allFiles.Count) files checked" } else { Format-List $traces })
+    if ($traces.Count -eq 0) { "$($allFiles.Count) files checked" } else { "$($traces.Count) files, listed below" })
+$traces | ForEach-Object { Write-Host "       $_" }
 
 # gcc and ld search only the toolchain. /opt/mywc is the compiled-in prefix, a folder
 # that doesn't exist on users' PCs.
