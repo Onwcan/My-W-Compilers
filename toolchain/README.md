@@ -36,6 +36,11 @@ them:
 DLLs (in `bin`) unless they get `-static`. `mywc` and `mywcpp` pass `-static` by
 default, so the programs they build need no extra DLLs either.
 
+Two patches let the tools work in folders with spaces in their paths, such as
+`C:\Users\John Smith`: without them, `gcc.exe` and `g++.exe` can't link when the
+toolchain is in one (`patches/gcc/0002`), and `windres` can't read some `.rc` files
+(`patches/binutils/0001`). The tests run all three from such a folder.
+
 ## What's in the toolchain
 
 - GCC 16.2.0 (C, C++, LTO), POSIX threads, SEH exceptions, UCRT

@@ -11,8 +11,9 @@
   Then compiles and runs small C and C++ programs (static and dynamic linking,
   threads, exceptions, OpenMP, LTO, precompiled headers, make and gdb), and checks
   gdb's built-in Python and its pretty-printers for the C++ standard library.
-  Also tries mingw-w64's tools (gendef, genidl, widl) and checks that every
-  component's license files are there.
+  Also tries mingw-w64's tools (gendef, genidl, widl), checks that every
+  component's license files are there, and runs gcc, g++ and windres from a folder
+  with a space in its name: the toolchain's folder gets another name for a moment.
 
   Works in Windows PowerShell 5.1 and PowerShell 7. Exits with 1 if a test fails.
 
@@ -462,6 +463,34 @@ foreach ($n in @('winpthreads_COPYING', 'gendef_COPYING', 'genidl_COPYING', 'wid
 }
 Add-Result 'license files for every component' ($missingLic.Count -eq 0) $(
     if ($missingLic.Count -eq 0) { '10 components, plus winpthreads, gendef, genidl and widl' } else { "missing: $($missingLic -join ', ')" })
+
+# --- 10. A folder with a space -----------------------------------------------
+# As on a PC whose user name has a space: the toolchain's folder gets another name for a
+# moment (patches/gcc/0002). For windres, the .rc file and the -I folder have a space in
+# their paths too (patches/binutils/0001).
+$rcDir = Join-Path $Work 'my resources'
+New-Item -ItemType Directory -Force (Join-Path $rcDir 'inc dir') | Out-Null
+[IO.File]::WriteAllText((Join-Path $rcDir 'inc dir\value.h'), "#define VALUE 100`n")
+[IO.File]::WriteAllText((Join-Path $rcDir 'text.rc'), "#include `"value.h`"`nVALUE RCDATA { `"text from a resource`" }`n")
+$rcOut = Join-Path $rcDir 'text.o'
+$spaced = Join-Path (Split-Path $Toolchain) 'my tools'
+try {
+    Rename-Item -LiteralPath $Toolchain (Split-Path $spaced -Leaf)
+    $bin = Join-Path $spaced 'bin'
+    Test-Program 'folder with a space: gcc' 'gcc.exe' `
+        @('-static', 'hello.c', '-o', 'space_c.exe') 'space_c.exe' @('recursion: 100')
+    Test-Program 'folder with a space: g++' 'g++.exe' `
+        @('-static', 'hello.cpp', '-o', 'space_cpp.exe') 'space_cpp.exe' @('exception: caught')
+    $rc = Invoke-Proc (Tool 'windres.exe') @('-I', (Join-Path $rcDir 'inc dir'), (Join-Path $rcDir 'text.rc'), '-o', $rcOut)
+    $ok = ($rc.Exit -eq 0) -and (Test-Path $rcOut) -and (Test-HasText $rcOut 'text from a resource')
+    Add-Result 'folder with a space: windres' $ok $(
+        if ($ok) { 'the resource is in the object file' } else { "$(Format-Exit $rc.Exit): $($rc.Output.Trim())" })
+} catch {
+    Add-Result 'folder with a space' $false "$_"
+} finally {
+    if (-not (Test-Path -LiteralPath $Toolchain)) { Rename-Item -LiteralPath $spaced (Split-Path $Toolchain -Leaf) }
+    $bin = Join-Path $Toolchain 'bin'
+}
 
 # --- Report ------------------------------------------------------------------
 $failed = @($results | Where-Object { -not $_.Pass })

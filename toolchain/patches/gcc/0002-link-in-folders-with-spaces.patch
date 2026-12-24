@@ -1,0 +1,19 @@
+Link programs when the toolchain's own folder has a space in its path.
+
+GCC looks for default-manifest.o with its spec function if-exists. The path it finds
+was used without quotes, so ld got it in pieces ("cannot find C:/Users/John") and no
+program could be linked. mywc avoids this with its own specs file; this is for gcc.exe
+and g++.exe themselves.
+
+--- a/gcc/gcc.cc
++++ b/gcc/gcc.cc
+@@ -10532,7 +10532,8 @@
+ {
+   /* Must have only one argument.  */
+   if (argc == 1 && IS_ABSOLUTE_PATH (argv[0]) && ! access (argv[0], R_OK))
+-    return argv[0];
++    /* The result is read as a spec again, which would split it at spaces.  */
++    return quote_spec (xstrdup (argv[0]));
+ 
+   return NULL;
+ }

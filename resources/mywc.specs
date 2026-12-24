@@ -1,7 +1,7 @@
 # GCC options for programs built with mywc. GCC applies them only when it links an exe.
 #   startfile  the UTF-8 console hook (mywc-utf8.c)
 #   endfile    GCC's own line for mingw-w64 with one change: default-manifest.o is
-#              looked up as a normal library file. GCC's own way (if-exists) breaks
+#              looked up as a normal library file. Unpatched GCC's way (if-exists) breaks
 #              when its folder has a space in it.
 #   link       256 MB of stack, like the generous default on Linux; only reserved, not
 #              used. A later -Wl,--stack wins.

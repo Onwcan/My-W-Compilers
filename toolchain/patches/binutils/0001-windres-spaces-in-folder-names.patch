@@ -1,0 +1,53 @@
+Let windres work in folders with spaces in their names on Windows.
+
+windres starts gcc through cmd.exe to preprocess .rc files. Two things went wrong:
+
+- The folder of -I (and the values of -D and -U) got a backslash before each space.
+  That works in Unix shells only; now they get double quotes.
+- With both gcc and the .rc file in folders with spaces, the command has two quoted
+  parts. cmd.exe then removes the first and the last quote, so it looked for a program
+  named after the first part of the folder ("'C:\Users\John' is not recognized").
+
+--- a/binutils/resrc.c
++++ b/binutils/resrc.c
+@@ -336,6 +336,13 @@
+     }
+   else
+     {
++#ifdef _WIN32
++      /* This runs "cmd.exe /c CMD".  If CMD starts with a quote and has more
++	 than one quoted part, cmd.exe removes its first and its last quote.
++	 Give it another pair to remove.  */
++      if (cmd[0] == '"')
++	cmd = concat ("\"", cmd, "\"", (const char *) NULL);
++#endif
+       cpp_pipe = popen (cmd, FOPEN_RT);
+       if (cpp_pipe == NULL)
+ 	fatal (_("can't popen `%s': %s"), cmd, strerror (errno));
+--- a/binutils/windres.c
++++ b/binutils/windres.c
+@@ -690,6 +690,24 @@
+       buf = (char *) xmalloc (buflen);
+     }
+ 
++#ifdef _WIN32
++  /* cmd.exe and Windows programs don't take a backslash as an escape for
++     these characters.  They need double quotes around the whole argument.  */
++  if (strchr (string, '"') == NULL && strpbrk (string, " ()<>&|^") != NULL)
++    {
++      dest = buf;
++      *dest++ = '"';
++      strcpy (dest, string);
++      dest += slen;
++      /* Double the backslashes at the end, or they would escape the quote.  */
++      for (src = string + slen; src > string && src[-1] == '\\'; src--)
++	*dest++ = '\\';
++      *dest++ = '"';
++      *dest = 0;
++      return buf;
++    }
++#endif
++
+   for (src = string, dest = buf; *src; src++, dest++)
+     {
+       if (*src == '(' || *src == ')' || *src == ' ' || *src == '<' || *src == '>')

@@ -148,6 +148,9 @@ Test-Build 'separate compile and link' $mywc @('-c', 'hello.c', '-o', 'hello.o')
 Test-Build 'link an object file' $mywc @('hello.o', '-o', 'hello_o') 'hello_o.exe' @('hello from C')
 Set-Source 'options.rsp' "hello.c -o 'from a file'"
 Test-Build 'options from a file' $mywc @('@options.rsp') 'from a file.exe' @('hello from C')
+# Without mywc, as with CMake. gcc can link in a folder with a space only with a patch.
+Test-Build 'plain gcc' (Join-Path $tools 'gcc.exe') @('-static', 'hello.c', '-o', 'plain') 'plain.exe' @('hello from C')
+Test-Build 'plain g++' (Join-Path $tools 'g++.exe') @('-static', 'hello.cpp', '-o', 'plainpp') 'plainpp.exe' @('hello from C++, thread, exception')
 $imports = @(Get-Imports (Join-Path $Work 'hellopp.exe'))
 Add-Result 'programs need no runtime DLLs' ($imports -contains 'kernel32.dll' -and -not ($imports -like 'lib*')) "DLLs: $($imports -join ', ')"
 
@@ -160,6 +163,11 @@ $c = Invoke-Proc (Join-Path $tools 'windres.exe') @('own.rc', '-o', 'own.o')
 $b = Invoke-Proc $mywc @('hello.c', 'own.o', '-o', 'own')
 $own = (Test-HasText (Join-Path $Work 'own.exe') 'a.manifest.of.its.own') -and -not (Test-HasText (Join-Path $Work 'own.exe') 'activeCodePage')
 Add-Result 'a manifest of its own replaces ours' ($b.Exit -eq 0 -and $own -and -not $b.Err) "windres $(Format-Run $c); build $(Format-Run $b)"
+
+Set-Source 'inc dir\value.h' '#define VALUE 100'
+Set-Source 'spaces.rc' "#include `"value.h`"`nVALUE RCDATA { `"text from a resource`" }"
+$c = Invoke-Proc (Join-Path $tools 'windres.exe') @('-I', (Join-Path $Work 'inc dir'), (Join-Path $Work 'spaces.rc'), '-o', 'spaces.o')
+Add-Result 'windres: folders with spaces' ($c.Exit -eq 0 -and (Test-HasText (Join-Path $Work 'spaces.o') 'text from a resource')) (Format-Run $c)
 
 $r = Invoke-Proc $mywc @('bounds.cpp', 'missing.c', '-o', 'x')
 Add-Result 'compiler errors' ($r.Exit -eq 1 -and $r.Err -match 'missing\.c') (Format-Run $r)

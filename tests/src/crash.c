@@ -12,7 +12,7 @@ int main(int argc, char **argv)
     if (argc > 1 && strcmp(argv[1], "null") == 0)
         *null = 1;
     if (argc > 1 && strcmp(argv[1], "divide") == 0)
-        return 1 / zero;
+        return 100 / zero; /* GCC turns 1 / x into a comparison, which cannot crash. */
     if (argc > 1 && strcmp(argv[1], "abort") == 0)
         abort();
     return 0;
