@@ -1,0 +1,380 @@
+//! Reads gcc-style command lines and adds the My_W_Compilers defaults.
+
+use std::ffi::{OsStr, OsString};
+use std::path::{Path, PathBuf};
+
+pub type Result<T> = std::result::Result<T, String>;
+
+#[derive(Debug, PartialEq, Eq, Clone, Copy)]
+pub enum Language {
+    C,
+    Cpp,
+}
+
+/// gcc options whose value is the next argument. Such a value is not an input file.
+const TAKES_VALUE: &[&str] = &[
+    "-o",
+    "-x",
+    "-I",
+    "-L",
+    "-D",
+    "-U",
+    "-A",
+    "-B",
+    "-T",
+    "-u",
+    "-e",
+    "-z",
+    "-l",
+    "-include",
+    "-imacros",
+    "-isystem",
+    "-iquote",
+    "-idirafter",
+    "-iprefix",
+    "-iwithprefix",
+    "-iwithprefixbefore",
+    "-isysroot",
+    "-imultilib",
+    "-MF",
+    "-MT",
+    "-MQ",
+    "-Xlinker",
+    "-Xassembler",
+    "-Xpreprocessor",
+    "-aux-info",
+    "-dumpbase",
+    "-dumpbase-ext",
+    "-dumpdir",
+    "-wrapper",
+    "--param",
+    "--output",
+    "--include",
+    "--sysroot",
+    "--entry",
+    "-Tdata",
+    "-Ttext",
+    "-Tbss",
+];
+
+/// Options of our own; they start with --mywc- so that they never clash with gcc's.
+#[derive(Debug, PartialEq, Eq, Clone)]
+pub struct Own {
+    pub utf8: bool,
+    pub dynamic: bool,
+    pub pipe: bool,
+    pub stack: Option<u64>,
+}
+
+impl Default for Own {
+    fn default() -> Self {
+        Own { utf8: true, dynamic: false, pipe: true, stack: None }
+    }
+}
+
+impl Own {
+    /// Takes our own options out of a command line.
+    pub fn take(args: Vec<OsString>) -> Result<(Own, Vec<OsString>)> {
+        let mut own = Own::default();
+        let mut rest = Vec::with_capacity(args.len());
+        for arg in args {
+            let Some(name) = arg.to_str().and_then(|a| a.strip_prefix("--mywc-")) else {
+                rest.push(arg);
+                continue;
+            };
+            match name {
+                "no-utf8" => own.utf8 = false,
+                "dynamic" => own.dynamic = true,
+                "no-pipe" => own.pipe = false,
+                _ => match name.strip_prefix("stack=") {
+                    Some(size) => own.stack = Some(parse_size(size)?),
+                    None => return Err(format!("unknown option --mywc-{name}")),
+                },
+            }
+        }
+        Ok((own, rest))
+    }
+}
+
+/// "8M" -> 8388608. Windows rounds the stack up to 64 KB.
+fn parse_size(text: &str) -> Result<u64> {
+    let (digits, unit) = match text.trim_end_matches(['b', 'B']) {
+        t if t.ends_with(['k', 'K']) => (&t[..t.len() - 1], 1 << 10),
+        t if t.ends_with(['m', 'M']) => (&t[..t.len() - 1], 1 << 20),
+        t if t.ends_with(['g', 'G']) => (&t[..t.len() - 1], 1 << 30),
+        t => (t, 1),
+    };
+    digits
+        .parse::<u64>()
+        .ok()
+        .and_then(|n| n.checked_mul(unit))
+        .filter(|n| (1 << 16..=1 << 36).contains(n))
+        .ok_or_else(|| format!("--mywc-stack={text}: use a size from 64K to 64G, such as 8M"))
+}
+
+/// The arguments with every @file replaced by its contents, as gcc reads them. Only used
+/// to look at the command line; gcc gets the original.
+pub fn expand_files(args: &[OsString]) -> Vec<OsString> {
+    fn expand(args: Vec<OsString>, depth: u32, out: &mut Vec<OsString>) {
+        for arg in args {
+            let file = arg.to_str().and_then(|a| a.strip_prefix('@'));
+            match file.filter(|_| depth < 16).and_then(|f| std::fs::read_to_string(f).ok()) {
+                Some(text) => expand(split_words(&text), depth + 1, out),
+                None => out.push(arg),
+            }
+        }
+    }
+    let mut out = Vec::new();
+    expand(args.to_vec(), 0, &mut out);
+    out
+}
+
+/// Splits the contents of an @file: quotes group, a backslash escapes one character.
+fn split_words(text: &str) -> Vec<OsString> {
+    let mut words = Vec::new();
+    let mut word: Option<String> = None;
+    let mut quote = None;
+    let mut chars = text.chars();
+    while let Some(c) = chars.next() {
+        match (c, quote) {
+            ('\\', _) => word.get_or_insert_with(String::new).extend(chars.next()),
+            (c, Some(q)) if c == q => quote = None,
+            ('"' | '\'', None) => {
+                quote = Some(c);
+                word.get_or_insert_with(String::new);
+            }
+            (c, None) if c.is_whitespace() => words.extend(word.take().map(OsString::from)),
+            (c, _) => word.get_or_insert_with(String::new).push(c),
+        }
+    }
+    words.extend(word.map(OsString::from));
+    words
+}
+
+/// Positions of the input files (sources, objects, libraries) in a gcc command line.
+pub fn input_positions(args: &[OsString]) -> Vec<usize> {
+    let mut found = Vec::new();
+    let mut skip = false;
+    for (i, arg) in args.iter().enumerate() {
+        let text = arg.to_string_lossy();
+        if std::mem::take(&mut skip) {
+            continue;
+        }
+        if TAKES_VALUE.contains(&&*text) {
+            skip = true;
+        } else if !text.starts_with('-') && !text.starts_with('@') {
+            found.push(i);
+        }
+    }
+    found
+}
+
+fn extension(path: &OsStr) -> &str {
+    Path::new(path).extension().and_then(OsStr::to_str).unwrap_or("")
+}
+
+fn is_cpp_source(path: &OsStr) -> bool {
+    // gcc's list. ".C" with a capital letter is C++ for gcc, on Windows too.
+    matches!(
+        extension(path),
+        "cpp" | "cc" | "cxx" | "c++" | "cp" | "CPP" | "C" | "ii" | "ixx" | "cppm"
+    )
+}
+
+/// Files that gcc compiles, unlike objects and libraries.
+pub fn is_source(path: &OsStr) -> bool {
+    is_cpp_source(path) || matches!(extension(path), "c" | "i" | "s" | "S" | "sx")
+}
+
+/// `mywc` also builds C++: it needs g++ then, so that the C++ library gets linked.
+/// `args` have their @files expanded.
+pub fn language(command: Language, args: &[OsString]) -> Language {
+    let cpp = input_positions(args).iter().any(|&i| is_cpp_source(&args[i]))
+        || args.iter().any(|a| a == "-xc++")
+        || args.windows(2).any(|w| w[0] == "-x" && w[1] == "c++");
+    if cpp {
+        Language::Cpp
+    } else {
+        command
+    }
+}
+
+/// Where the files are that get linked into users' programs (`share\link`).
+pub struct LinkFiles {
+    pub dir: PathBuf,
+}
+
+/// The options that every build gets, before the user's own. Anything that matters only
+/// for linking an exe is in the specs files, where gcc itself knows what it is doing.
+/// `args` have their @files expanded.
+pub fn defaults(own: &Own, args: &[OsString], files: &LinkFiles) -> Vec<OsString> {
+    let has = |names: &[&str]| args.iter().any(|a| names.iter().any(|n| a == n));
+    let mut out: Vec<OsString> = Vec::new();
+    // A DLL shares its runtime with the program that loads it: with one runtime each,
+    // exceptions and memory can't cross between them.
+    if !own.dynamic && !has(&["-shared", "--shared", "-mdll", "-r", "-static", "--static"]) {
+        out.push("-static".into());
+    }
+    // printf with long double and %zu as in the C standard.
+    if !args.iter().any(|a| a.to_string_lossy().contains("__USE_MINGW_ANSI_STDIO")) {
+        out.push("-D__USE_MINGW_ANSI_STDIO=1".into());
+    }
+    let option = |name: &str, path: PathBuf| {
+        let mut o = OsString::from(name);
+        o.push(path);
+        o
+    };
+    if own.utf8 {
+        out.push(option("-specs=", files.dir.join("mywc.specs")));
+        // The final backslash makes gcc treat it as a folder.
+        out.push(option("-B", files.dir.join("utf8").join("")));
+    } else {
+        out.push(option("-specs=", files.dir.join("mywc-no-utf8.specs")));
+    }
+    if let Some(size) = own.stack {
+        out.push(format!("-Wl,--stack,{size}").into());
+    }
+    out
+}
+
+/// Whether `run` adds -pipe: not if the user says no, wants the temporary files, or has
+/// already written it.
+pub fn add_pipe(own: &Own, args: &[OsString]) -> bool {
+    own.pipe
+        && !args.iter().any(|a| {
+            let a = a.to_string_lossy();
+            a == "-pipe" || a == "--pipe" || a.starts_with("-save-temps") || a == "--save-temps"
+        })
+}
+
+/// The exe or DLL that a finished command line has produced, if it uses GCC's runtime
+/// DLLs: those get copied next to it. `args` have their @files expanded.
+pub fn shared_runtime_output(own: &Own, args: &[OsString]) -> Option<PathBuf> {
+    let texts: Vec<_> = args.iter().map(|a| a.to_string_lossy()).collect();
+    let has = |names: &[&str]| texts.iter().any(|a| names.contains(&&**a));
+    let no_link = has(&["-c", "-S", "-E", "-M", "-MM", "-r", "-fsyntax-only"]);
+    if no_link || !(own.dynamic || has(&["-shared", "--shared", "-mdll"])) {
+        return None;
+    }
+    let mut output = PathBuf::from("a.exe");
+    for (i, text) in texts.iter().enumerate() {
+        if text == "-o" {
+            output = args.get(i + 1)?.into();
+        } else if let Some(name) = text.strip_prefix("-o") {
+            output = name.into();
+        }
+    }
+    // gcc adds .exe to a name without a dot, for DLLs too.
+    if output.extension().is_none() {
+        output.set_extension("exe");
+    }
+    output.is_file().then_some(output)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn os(args: &[&str]) -> Vec<OsString> {
+        args.iter().map(OsString::from).collect()
+    }
+
+    fn added(args: &[&str]) -> Vec<String> {
+        let (own, rest) = Own::take(os(args)).unwrap();
+        let files = LinkFiles { dir: r"C:\My Tools\share\link".into() };
+        defaults(&own, &rest, &files).iter().map(|a| a.to_string_lossy().into_owned()).collect()
+    }
+
+    #[test]
+    fn default_options() {
+        assert_eq!(
+            added(&["main.c", "-o", "main"]),
+            [
+                "-static",
+                "-D__USE_MINGW_ANSI_STDIO=1",
+                r"-specs=C:\My Tools\share\link\mywc.specs",
+                r"-BC:\My Tools\share\link\utf8\",
+            ]
+        );
+    }
+
+    #[test]
+    fn dlls_and_dynamic_programs_share_the_runtime() {
+        for args in [&["-shared", "a.c"][..], &["--mywc-dynamic", "a.c"], &["-r", "a.o"]] {
+            assert!(!added(args).contains(&"-static".to_string()), "{args:?}");
+        }
+        assert_eq!(added(&["-static", "a.c"]).iter().filter(|a| *a == "-static").count(), 0);
+    }
+
+    #[test]
+    fn plain_compiles_never_get_pipe() {
+        for args in [&["main.c", "-o", "main"][..], &["-c", "main.c"], &["a.c", "b.c"]] {
+            assert!(!added(args).iter().any(|a| a.contains("pipe")), "{args:?}");
+        }
+    }
+
+    #[test]
+    fn pipe_in_run() {
+        let pipe = |args: &[&str]| {
+            let (own, rest) = Own::take(os(args)).unwrap();
+            add_pipe(&own, &rest)
+        };
+        assert!(pipe(&["main.c"]));
+        assert!(!pipe(&["main.c", "--mywc-no-pipe"]));
+        assert!(!pipe(&["main.c", "-pipe"]));
+        for save in ["-save-temps", "-save-temps=cwd", "-save-temps=obj", "--save-temps"] {
+            assert!(!pipe(&["main.c", save]), "{save}");
+        }
+    }
+
+    #[test]
+    fn own_options() {
+        assert!(!added(&["--mywc-no-utf8", "a.c"]).iter().any(|a| a.starts_with("-B")));
+        assert!(added(&["--mywc-stack=8M", "a.c"]).contains(&"-Wl,--stack,8388608".into()));
+        assert!(added(&["-D__USE_MINGW_ANSI_STDIO=0", "a.c"]).iter().all(|a| !a.starts_with("-D")));
+        assert!(Own::take(os(&["--mywc-typo"])).is_err());
+        for bad in ["", "x", "8X", "1", "-1", "99999999G"] {
+            assert!(Own::take(os(&[&format!("--mywc-stack={bad}")])).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn finds_inputs_and_language() {
+        let args = os(&["-I", "dir.cpp", "-o", "out.cpp", "main.c", "-lm", "lib.a", "-Wall"]);
+        assert_eq!(input_positions(&args), [4, 6]);
+        assert_eq!(language(Language::C, &args), Language::C);
+        for cpp in [&["a.c", "b.cpp"][..], &["b.cc"], &["-x", "c++", "b.txt"], &["-xc++", "b"]] {
+            assert_eq!(language(Language::C, &os(cpp)), Language::Cpp, "{cpp:?}");
+        }
+        assert_eq!(language(Language::Cpp, &os(&["a.c"])), Language::Cpp);
+    }
+
+    #[test]
+    fn output_with_shared_runtime() {
+        let this = std::env::current_exe().unwrap();
+        let output = |args: &[&str]| {
+            let mut args = os(args);
+            args.extend(["-o".into(), this.clone().into_os_string()]);
+            let (own, rest) = Own::take(args).unwrap();
+            shared_runtime_output(&own, &rest)
+        };
+        assert_eq!(output(&["-shared", "a.c"]), Some(this.clone()));
+        assert_eq!(output(&["--mywc-dynamic", "a.c"]), Some(this.clone()));
+        assert_eq!(output(&["a.c"]), None);
+        assert_eq!(output(&["-shared", "-c", "a.c"]), None);
+    }
+
+    #[test]
+    fn reads_argument_files() {
+        assert_eq!(
+            split_words("-shared 'a b.c'\r\n\"c \\\" d\" e\\\\f \"\""),
+            os(&["-shared", "a b.c", "c \" d", "e\\f", ""])
+        );
+        let file = std::env::temp_dir().join(format!("mywc-test-{}.rsp", std::process::id()));
+        std::fs::write(&file, "-shared").unwrap();
+        let arg = OsString::from(format!("@{}", file.display()));
+        assert_eq!(expand_files(&[arg]), os(&["-shared"]));
+        std::fs::remove_file(&file).unwrap();
+        assert_eq!(expand_files(&os(&["@no-such-file"])), os(&["@no-such-file"]));
+    }
+}

@@ -1,0 +1,16 @@
+# GCC options for programs built with mywc. GCC applies them only when it links an exe.
+#   startfile  the UTF-8 console hook (mywc-utf8.c)
+#   endfile    GCC's own line for mingw-w64 with one change: default-manifest.o is
+#              looked up as a normal library file. GCC's own way (if-exists) breaks
+#              when its folder has a space in it.
+#   link       256 MB of stack, like the generous default on Linux; only reserved, not
+#              used. A later -Wl,--stack wins.
+*startfile:
++ %{!shared:%{!mdll:mywc-utf8.o%s}}
+
+*endfile:
+%{mdaz-ftz:crtfastmath.o%s;Ofast|ffast-math|funsafe-math-optimizations:%{!shared:%{!mno-daz-ftz:crtfastmath.o%s}}} %{!shared:default-manifest.o%s} %{fvtable-verify=none:%s; fvtable-verify=preinit:vtv_end.o%s; fvtable-verify=std:vtv_end.o%s} crtend.o%s
+
+*link:
++ %{!shared:%{!mdll:--stack 268435456}}
+

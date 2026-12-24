@@ -1,5 +1,6 @@
 # My_W_Compilers
 
+[![mywc](https://github.com/Onwcan/My-W-Compilers/actions/workflows/mywc.yml/badge.svg)](https://github.com/Onwcan/My-W-Compilers/actions/workflows/mywc.yml)
 [![toolchain (Linux cross build)](https://github.com/Onwcan/My-W-Compilers/actions/workflows/toolchain-cross.yml/badge.svg)](https://github.com/Onwcan/My-W-Compilers/actions/workflows/toolchain-cross.yml)
 [![toolchain (native Windows build)](https://github.com/Onwcan/My-W-Compilers/actions/workflows/toolchain-native.yml/badge.svg)](https://github.com/Onwcan/My-W-Compilers/actions/workflows/toolchain-native.yml)
 
@@ -7,9 +8,9 @@ Easy GCC and G++ for Windows 11: one-step install, gcc-like commands, and every
 security feature left on.
 
 > [!NOTE]
-> **Early development.** There is nothing to download or install yet. This
-> repository holds the build of the GCC toolchain that My_W_Compilers will ship.
-> The `mywc` commands below are planned, not written yet.
+> **Early development.** There is no release to download or install yet. The GCC
+> toolchain is built and tested in CI. The `mywc` commands exist in a first version,
+> which is being tested for the v0.1 preview.
 
 My_W_Compilers is not a new compiler. It packages a Windows build of GCC
 (MinGW-w64 with the UCRT runtime), built from source in CI, and adds two small
@@ -61,7 +62,7 @@ Compiling GCC on Linux is faster, and that is the only reason we do it. The resu
 contains no Linux programs and no files or folders from the build machine; the tests
 check this too. If you want to build the toolchain yourself, you can do it on Windows.
 
-## Planned usage
+## Usage
 
 ```powershell
 mywc main.c -o main        # builds main.exe; every gcc flag passes through
@@ -73,9 +74,13 @@ mywcpp run main.cpp
 ```
 
 `run` builds into a hidden cache, skips the build when nothing changed, passes
-arguments and input through to the program, and explains crashes instead of
-printing a bare exit code. Options that exist only in My_W_Compilers start with
-`--mywc-`, so they never clash with gcc's.
+arguments (after `--`) and input through to the program, and explains crashes instead
+of printing a bare exit code. `run --debug` and `run --fast` choose how the program is
+built, and `run --time` shows its time and memory.
+
+Options that exist only in My_W_Compilers start with `--mywc-`, so they never clash with
+gcc's. `mywc help` lists them, and `mywc doctor` checks your setup: PATH, other GCCs and
+Smart App Control.
 
 ## Planned features
 
@@ -83,8 +88,6 @@ printing a bare exit code. Options that exist only in My_W_Compilers start with
 - Programs link the runtime statically, so they run on other PCs without extra DLLs.
 - UTF-8 throughout: console output, and file names and paths with any letters.
 - A 256 MB stack in every build.
-- `mywc doctor` checks your setup (PATH, other GCCs, Smart App Control) and explains
-  fixes.
 - `mywc init vscode` sets up building, running and gdb debugging in VS Code.
 - Always the latest stable GCC, updated with `mywc update`.
 - Works in PowerShell, Windows Terminal, cmd, Git Bash and VS Code.
@@ -104,13 +107,14 @@ deals with this openly:
 
 ## Status
 
-Phase 0, the prototype stage, is under way. It tests Windows' security features,
-toolchain options and build times before the real code is written.
+Work on v0.1 is under way. The prototype stage before it tested Windows' security
+features, toolchain options and build times; its result is the toolchain build in this
+repository.
 
 | Milestone | What it brings |
 |---|---|
-| v0.1 | First preview for early testers: the `mywc` front-end on top of WinLibs' GCC, unsigned |
-| v1.0 | Our own GCC build with every file signed, the installer and the winget package |
+| v0.1 | First preview for early testers: the `mywc` front-end with our own GCC build, unsigned |
+| v1.0 | Every file signed, the installer and the winget package |
 | v1.1 | `watch`, safety checks (`--check`), project templates, Scoop and Chocolatey |
 
 ## The toolchain
@@ -130,15 +134,32 @@ Actions, and their results go through the same tests on Windows.
 Every exe it ships needs only Windows' own DLLs and has a UTF-8 manifest. Details,
 and how to run a build: [toolchain/README.md](toolchain/README.md).
 
+## The front-end
+
+`mywc.exe` is a small Rust program without other dependencies. It adds its defaults to
+your command line and starts the GCC of its own toolchain folder, never another one on
+PATH. `mywcpp.exe` is the same program under another name.
+
+CI builds and tests every change to it and puts it together with the newest toolchain into
+one zip. To do the same on your PC, you need Rust and an unpacked toolchain:
+
+```powershell
+cargo build --release
+./packaging/make-zip.ps1 -Toolchain C:\t\mingw64 -Mywc target\release\mywc.exe -Out C:\t\out
+./tests/run-tests.ps1 -Install C:\t\out\My_W_Compilers -Work C:\t\work
+```
+
 ## Repository layout
 
 ```
+crates/mywc/         the front-end: mywc and mywcpp
+resources/           files that mywc links into programs: UTF-8 manifest, console setup
+packaging/           puts mywc and the toolchain together into the zip
+tests/               tests of the finished folder, with sample programs
 toolchain/           the GCC toolchain build: scripts, pinned sources, patches, tests
-.github/workflows/   CI: the two toolchain builds (started by hand) and their tests
+.github/workflows/   CI: mywc (on every change) and the two toolchain builds (by hand)
 LICENSE              Apache License 2.0
 ```
-
-The Rust front-end comes after Phase 0.
 
 ## Contributing
 

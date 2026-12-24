@@ -33,7 +33,7 @@ them:
 | gdb brings its own Python | a static library inside `gdb.exe`, cut off from other Pythons by a patch | gdb Python works and uses only the toolchain |
 
 `gcc.exe` and `g++.exe` themselves keep GCC's normal behavior and link the runtime
-DLLs (in `bin`) unless they get `-static`. `mywc` and `mywcpp` will pass `-static` by
+DLLs (in `bin`) unless they get `-static`. `mywc` and `mywcpp` pass `-static` by
 default, so the programs they build need no extra DLLs either.
 
 ## What's in the toolchain

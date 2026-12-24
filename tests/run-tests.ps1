@@ -1,0 +1,360 @@
+<#
+.SYNOPSIS
+  Tests a finished My_W_Compilers folder (the one that holds bin\mywc.exe).
+
+.DESCRIPTION
+  Builds and runs small programs with mywc and mywcpp and checks the results: the
+  defaults, the run command and its cache, crash explanations, DLLs, doctor, and
+  folders with non-English names. For the last one, the My_W_Compilers folder gets
+  another name for a moment.
+  Works in Windows PowerShell 5.1 and PowerShell 7. Exits with 1 if a test fails.
+
+.EXAMPLE
+  .\run-tests.ps1 -Install C:\t\My_W_Compilers -Work C:\t\work
+#>
+param(
+    [Parameter(Mandatory = $true)] [string] $Install,
+    [Parameter(Mandatory = $true)] [string] $Work,
+    [string] $Summary = $env:GITHUB_STEP_SUMMARY
+)
+
+$ErrorActionPreference = 'Stop'
+Set-StrictMode -Version 2
+
+$Install = (Resolve-Path $Install).Path
+New-Item -ItemType Directory -Force $Work | Out-Null
+# The space is on purpose: every test runs in a path that has one.
+$Work = Join-Path (Resolve-Path $Work).Path ('test ' + (Get-Date -Format 'HHmmss'))
+$tmp = Join-Path $Work 'tmp dir'
+$appData = Join-Path $Work 'app data'
+New-Item -ItemType Directory -Force $tmp, $appData | Out-Null
+Copy-Item "$PSScriptRoot\src\*" $Work
+
+$bin = Join-Path $Install 'bin'
+$mywc = Join-Path $bin 'mywc.exe'
+$mywcpp = Join-Path $bin 'mywcpp.exe'
+$tools = Join-Path $Install 'toolchain\bin'
+$cache = Join-Path $appData 'My_W_Compilers\cache'
+
+# Only mywc and Windows on PATH: no other compiler and no runtime DLLs.
+$gitBash = "$env:ProgramFiles\Git\bin\bash.exe"
+$env:PATH = "$bin;$env:SystemRoot\System32;$env:SystemRoot"
+$env:TMP = $tmp
+$env:TEMP = $tmp
+$env:LOCALAPPDATA = $appData
+foreach ($name in @('CPATH', 'C_INCLUDE_PATH', 'CPLUS_INCLUDE_PATH', 'LIBRARY_PATH', 'COMPILER_PATH', 'GCC_EXEC_PREFIX')) {
+    Remove-Item "Env:$name" -ErrorAction SilentlyContinue
+}
+
+$results = New-Object System.Collections.Generic.List[object]
+
+function Add-Result([string] $Name, [bool] $Pass, [string] $Detail) {
+    $Detail = ($Detail -replace '\s+', ' ').Trim()
+    if ($Detail.Length -gt 400) { $Detail = $Detail.Substring(0, 400) + '...' }
+    $results.Add([pscustomobject]@{ Test = $Name; Pass = $Pass; Detail = $Detail })
+    $mark = if ($Pass) { 'PASS' } else { 'FAIL' }
+    Write-Host ("[{0}] {1}: {2}" -f $mark, $Name, $Detail)
+}
+
+# Quotes one argument the way Windows programs read it.
+function ConvertTo-Arg([string] $a) {
+    if ($a -ne '' -and $a -notmatch '[\s"]') { return $a }
+    return '"' + (($a -replace '(\\*)"', '$1$1\"') -replace '(\\+)$', '$1$1') + '"'
+}
+
+function Start-Proc([string] $Exe, [string[]] $Arguments) {
+    $psi = New-Object System.Diagnostics.ProcessStartInfo
+    $psi.FileName = $Exe
+    $psi.Arguments = ($Arguments | ForEach-Object { ConvertTo-Arg $_ }) -join ' '
+    $psi.WorkingDirectory = $Work
+    $psi.UseShellExecute = $false
+    $psi.RedirectStandardInput = $true
+    $psi.RedirectStandardOutput = $true
+    $psi.RedirectStandardError = $true
+    $psi.StandardOutputEncoding = New-Object Text.UTF8Encoding $false
+    $psi.StandardErrorEncoding = New-Object Text.UTF8Encoding $false
+    return [Diagnostics.Process]::Start($psi)
+}
+
+# Runs a program and returns its exit code, output, error output and time in ms.
+function Invoke-Proc([string] $Exe, [string[]] $Arguments = @(), [string] $InputText = '') {
+    $clock = [Diagnostics.Stopwatch]::StartNew()
+    try { $p = Start-Proc $Exe $Arguments } catch {
+        return [pscustomobject]@{ Exit = -1; Out = ''; Err = "didn't start: $($_.Exception.InnerException.Message)"; Ms = 0 }
+    }
+    $err = $p.StandardError.ReadToEndAsync()
+    $p.StandardInput.Write($InputText)
+    $p.StandardInput.Close()
+    $out = $p.StandardOutput.ReadToEnd()
+    $p.WaitForExit()
+    [pscustomobject]@{ Exit = $p.ExitCode; Out = $out; Err = $err.Result; Ms = $clock.ElapsedMilliseconds }
+}
+
+function Format-Run($r) { 'exit {0} (0x{0:X8}), {1} ms: {2} {3}' -f $r.Exit, $r.Ms, $r.Out, $r.Err }
+
+# Passes if the exit code fits and the output and error output contain these texts.
+function Test-Run([string] $Name, $r, [int] $Exit, [string[]] $Out = @(), [string[]] $Err = @()) {
+    $ok = $r.Exit -eq $Exit
+    foreach ($t in $Out) { $ok = $ok -and $r.Out.Contains($t) }
+    foreach ($t in $Err) { $ok = $ok -and $r.Err.Contains($t) }
+    Add-Result $Name $ok (Format-Run $r)
+}
+
+# Builds a program with mywc or mywcpp, runs it and checks its output.
+function Test-Build([string] $Name, [string] $Compiler, [string[]] $Arguments, [string] $Exe, [string[]] $Out) {
+    $c = Invoke-Proc $Compiler $Arguments
+    if ($c.Exit -ne 0 -or $c.Err) { Add-Result $Name $false "compiler: $(Format-Run $c)"; return }
+    Test-Run $Name (Invoke-Proc (Join-Path $Work $Exe)) 0 $Out
+}
+
+function Get-Imports([string] $File) {
+    $r = Invoke-Proc (Join-Path $tools 'objdump.exe') @('-p', $File)
+    [regex]::Matches($r.Out, 'DLL Name:\s*(\S+)') | ForEach-Object { $_.Groups[1].Value.ToLowerInvariant() }
+}
+
+function Test-HasText([string] $File, [string] $Text) {
+    if (-not (Test-Path $File)) { return $false }
+    return [Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes($File)).Contains($Text)
+}
+
+# Gives a source file new contents and a time in the past, as if it was saved a while ago.
+function Set-Source([string] $File, [string] $Text) {
+    $path = Join-Path $Work $File
+    New-Item -ItemType Directory -Force (Split-Path $path) | Out-Null
+    [IO.File]::WriteAllText($path, $Text)
+    [IO.File]::SetLastWriteTime($path, (Get-Date).AddSeconds(-10))
+}
+
+# Changes only the time of the source files, so that a build right after copying is cached.
+Get-ChildItem $Work -File | ForEach-Object { $_.LastWriteTime = (Get-Date).AddMinutes(-5) }
+
+# --- mywc itself --------------------------------------------------------------
+$foreign = @(Get-Imports $mywc | Where-Object {
+        $_ -notlike 'api-ms-win-*' -and $_ -notin @('kernel32.dll', 'kernelbase.dll', 'ntdll.dll', 'advapi32.dll', 'bcryptprimitives.dll', 'ws2_32.dll', 'userenv.dll') })
+Add-Result 'mywc.exe needs only Windows' ($foreign.Count -eq 0) "other DLLs: $($foreign -join ', ')"
+$traces = @(foreach ($f in @($mywc) + @(Get-ChildItem "$Install\share" -Recurse -File | ForEach-Object { $_.FullName })) {
+        foreach ($t in @('runneradmin', 'D:\a\', 'D:/a/', $env:USERPROFILE)) { if (Test-HasText $f $t) { "$(Split-Path $f -Leaf): $t" } }
+    })
+Add-Result 'no traces of the build machine' ($traces.Count -eq 0) "found: $($traces -join ', ')"
+Test-Run 'help' (Invoke-Proc $mywc @('help')) 0 @('mywc run main.c')
+Test-Run 'gcc options pass through' (Invoke-Proc $mywc @('-dumpmachine')) 0 @('x86_64-w64-mingw32')
+
+# --- Building -----------------------------------------------------------------
+Test-Build 'C' $mywc @('hello.c', '-o', 'hello') 'hello.exe' @('hello from C, 1.5 8')
+Test-Build 'C without -o' $mywc @('hello.c') 'a.exe' @('hello from C')
+Test-Build 'C++ with mywcpp' $mywcpp @('hello.cpp', '-o', 'hellopp') 'hellopp.exe' @('hello from C++, thread, exception')
+Test-Build 'C++ with mywc' $mywc @('hello.cpp', '-o', 'hellopp2') 'hellopp2.exe' @('hello from C++, thread, exception')
+Test-Build 'separate compile and link' $mywc @('-c', 'hello.c', '-o', 'hello.o') 'hello.exe' @('hello from C')
+Test-Build 'link an object file' $mywc @('hello.o', '-o', 'hello_o') 'hello_o.exe' @('hello from C')
+Set-Source 'options.rsp' "hello.c -o 'from a file'"
+Test-Build 'options from a file' $mywc @('@options.rsp') 'from a file.exe' @('hello from C')
+$imports = @(Get-Imports (Join-Path $Work 'hellopp.exe'))
+Add-Result 'programs need no runtime DLLs' ($imports -contains 'kernel32.dll' -and -not ($imports -like 'lib*')) "DLLs: $($imports -join ', ')"
+
+Test-Build 'deep recursion' $mywc @('-O0', 'stack.c', '-o', 'stack') 'stack.exe' @('depth 100000')
+$c = Invoke-Proc $mywc @('-O0', '--mywc-stack=1M', 'stack.c', '-o', 'small')
+$r = Invoke-Proc (Join-Path $Work 'small.exe')
+Add-Result '--mywc-stack' ($c.Exit -eq 0 -and $r.Exit -eq [int]0xC00000FD) (Format-Run $r)
+
+$c = Invoke-Proc (Join-Path $tools 'windres.exe') @('own.rc', '-o', 'own.o')
+$b = Invoke-Proc $mywc @('hello.c', 'own.o', '-o', 'own')
+$own = (Test-HasText (Join-Path $Work 'own.exe') 'a.manifest.of.its.own') -and -not (Test-HasText (Join-Path $Work 'own.exe') 'activeCodePage')
+Add-Result 'a manifest of its own replaces ours' ($b.Exit -eq 0 -and $own -and -not $b.Err) "windres $(Format-Run $c); build $(Format-Run $b)"
+
+$r = Invoke-Proc $mywc @('bounds.cpp', 'missing.c', '-o', 'x')
+Add-Result 'compiler errors' ($r.Exit -eq 1 -and $r.Err -match 'missing\.c') (Format-Run $r)
+Test-Run 'unknown --mywc- option' (Invoke-Proc $mywc @('--mywc-typo', 'hello.c')) 1 @() @('--mywc-typo')
+
+# --- UTF-8 --------------------------------------------------------------------
+# The console starts with an old code page, as on every normal PC.
+& "$env:SystemRoot\System32\chcp.com" 437 | Out-Null
+$hasConsole = "$(& "$env:SystemRoot\System32\chcp.com")" -match '437'
+$utf8 = if ($hasConsole) { 'program 65001, console output 65001, input 65001' } else { 'program 65001' }
+Test-Build 'UTF-8 program and console' $mywc @('codepage.c', '-o', 'codepage') 'codepage.exe' @($utf8)
+if ($hasConsole) {
+    $after = "$(& "$env:SystemRoot\System32\chcp.com")"
+    Add-Result 'the console gets its code page back' ($after -match '437') $after
+}
+$null = Invoke-Proc $mywc @('--mywc-no-utf8', 'codepage.c', '-o', 'nocodepage')
+$r = Invoke-Proc (Join-Path $Work 'nocodepage.exe')
+Add-Result '--mywc-no-utf8' ($r.Exit -eq 0 -and $r.Out -notmatch '65001') (Format-Run $r)
+
+# --- DLLs ---------------------------------------------------------------------
+New-Item -ItemType Directory -Force (Join-Path $Work 'dll') | Out-Null
+$d = Invoke-Proc $mywcpp @('-shared', 'shapes.cpp', '-o', 'dll/shapes.dll')
+$there = Test-Path (Join-Path $Work 'dll\libstdc++-6.dll')
+Add-Result 'DLL with its runtime' ($d.Exit -eq 0 -and $there) (Format-Run $d)
+$c = Invoke-Proc $mywcpp @('--mywc-dynamic', 'use_shapes.cpp', 'dll/shapes.dll', '-o', 'dll/use_shapes')
+$r = Invoke-Proc (Join-Path $Work 'dll\use_shapes.exe')
+Test-Run 'exception from a DLL (--mywc-dynamic)' $r 0 @('4 corners', 'caught: too few corners')
+
+# --- run ----------------------------------------------------------------------
+# Path and time of every exe with this name in the cache, as text: one line for each.
+function Get-CachedExe([string] $Name) {
+    (@(Get-ChildItem $cache -Recurse -Filter $Name -ErrorAction SilentlyContinue |
+            ForEach-Object { "$($_.FullName) $($_.LastWriteTimeUtc.Ticks)" }) -join "`n")
+}
+
+Test-Run 'run: arguments, input, exit code' (Invoke-Proc $mywc @('run', 'args.c', '--', 'one', 'two words', 'a"b', '--time') "text`n") 42 `
+    @('[one][two words][a"b][--time] input: text')
+$first = Get-CachedExe 'args.exe'
+$r = Invoke-Proc $mywc @('run', 'args.c') "again`n"
+$second = Get-CachedExe 'args.exe'
+Add-Result 'run: second time from the cache' ($r.Exit -eq 42 -and $r.Out.Contains('again') -and $first -and
+    $first -eq $second) (Format-Run $r)
+Test-Run 'run: C++' (Invoke-Proc $mywcpp @('run', 'hello.cpp')) 0 @('hello from C++, thread, exception')
+
+Set-Source 'multi\main.c' "#include <stdio.h>`n#include `"my value.h`"`nint util(void);`nint main(void) { printf(`"%d %d\n`", VALUE, util()); return 0; }"
+Set-Source 'multi\my value.h' '#define VALUE 1'
+Set-Source 'multi\util.c' 'int util(void) { return 10; }'
+Test-Run 'run: several files with *' (Invoke-Proc $mywc @('run', 'multi/*.c')) 0 @('1 10')
+$before = Get-CachedExe 'main.exe'
+Test-Run 'run: several files again' (Invoke-Proc $mywc @('run', 'multi/*.c')) 0 @('1 10')
+Add-Result 'run: several files from the cache' ($before -and (Get-CachedExe 'main.exe') -eq $before) "$before"
+Set-Source 'multi\my value.h' '#define VALUE 2'
+Test-Run 'run: changed header' (Invoke-Proc $mywc @('run', 'multi/*.c')) 0 @('2 10')
+Set-Source 'multi\util.c' 'int util(void) { return 20; }'
+Test-Run 'run: changed second file' (Invoke-Proc $mywc @('run', 'multi/*.c')) 0 @('2 20')
+Add-Result 'run: the exe keeps its path' ((Get-CachedExe 'main.exe') -match '^[^\n]+$') "$(Get-CachedExe 'main.exe')"
+
+# Two files with the same name in different folders.
+Set-Source 'same\main.c' "#include <stdio.h>`nint a(void); int b(void);`nint main(void) { printf(`"%d %d\n`", a(), b()); return 0; }"
+Set-Source 'same\a\util.c' 'int a(void) { return 1; }'
+Set-Source 'same\b\util.c' 'int b(void) { return 1; }'
+$same = @('run', 'same/main.c', 'same/a/util.c', 'same/b/util.c')
+Test-Run 'run: files with the same name' (Invoke-Proc $mywc $same) 0 @('1 1')
+Set-Source 'same\a\util.c' 'int a(void) { return 2; }'
+Test-Run 'run: one of them changed' (Invoke-Proc $mywc $same) 0 @('2 1')
+
+# A library of the user's own.
+Set-Source 'lib\one.c' 'int one(void) { return 1; }'
+Set-Source 'lib\main.c' "#include <stdio.h>`nint one(void);`nint main(void) { printf(`"one is %d\n`", one()); return 0; }"
+function Build-Lib {
+    $null = Invoke-Proc $mywc @('-c', 'lib/one.c', '-o', 'lib/one.o')
+    $null = Invoke-Proc (Join-Path $tools 'ar.exe') @('rcs', 'lib/libone.a', 'lib/one.o')
+    [IO.File]::SetLastWriteTime((Join-Path $Work 'lib\libone.a'), (Get-Date).AddSeconds(-10))
+}
+Build-Lib
+Test-Run 'run: own library' (Invoke-Proc $mywc @('run', 'lib/main.c', '-Llib', '-lone')) 0 @('one is 1')
+Set-Source 'lib\one.c' 'int one(void) { return 3; }'
+Build-Lib
+Test-Run 'run: changed library' (Invoke-Proc $mywc @('run', 'lib/main.c', '-Llib', '-lone')) 0 @('one is 3')
+
+Test-Run 'run --time' (Invoke-Proc $mywc @('run', '--time', 'hello.c')) 0 @('hello from C') @('CPU time', 'peak memory')
+Test-Run 'run --fast' (Invoke-Proc $mywc @('run', '--fast', 'hello.c')) 0 @('hello from C')
+Test-Run 'run: reading past a vector' (Invoke-Proc $mywc @('run', 'bounds.cpp')) 0 @('read 0')
+$r = Invoke-Proc $mywc @('run', '--debug', 'bounds.cpp')
+Add-Result 'run --debug finds it' ($r.Exit -ne 0 -and $r.Err -match 'Assertion') (Format-Run $r)
+
+Test-Run 'run: null pointer' (Invoke-Proc $mywc @('run', 'crash.c', '--', 'null')) ([int]0xC0000005) @('before') @('0xC0000005', 'access violation')
+Test-Run 'run: divide by zero' (Invoke-Proc $mywc @('run', 'crash.c', '--', 'divide')) ([int]0xC0000094) @('before') @('divided an integer by zero')
+$r = Invoke-Proc $mywc @('run', 'crash.c', '--', 'abort')
+Add-Result 'run: abort' ($r.Exit -ne 0 -and $r.Out.Contains('before')) (Format-Run $r)
+Test-Run 'run: stack overflow' (Invoke-Proc $mywc @('run', '--debug', '--mywc-stack=1M', 'stack.c')) ([int]0xC00000FD) @() @('stack overflow')
+
+Test-Run 'run: missing file' (Invoke-Proc $mywc @('run', 'hello.c', 'word')) 1 @() @('there is no file word', '--')
+Test-Run 'run: -o is refused' (Invoke-Proc $mywc @('run', 'hello.c', '-o', 'x')) 1 @() @('takes no -o')
+Set-Source 'broken.c' 'int main(void) { return 0; }'
+Test-Run 'run: before an error' (Invoke-Proc $mywc @('run', 'broken.c')) 0
+Set-Source 'broken.c' 'int main(void) { return nothing; }'
+Test-Run 'run: an error stops it' (Invoke-Proc $mywc @('run', 'broken.c')) 1 @() @('nothing')
+Test-Run 'run: and still does' (Invoke-Proc $mywc @('run', 'broken.c')) 1 @() @('nothing')
+
+# A program that is still running gets a new version, and ends together with its mywc.
+$p = Start-Proc $mywc @('run', 'wait.c')
+$line = $p.StandardOutput.ReadLine()
+$source = [IO.File]::ReadAllText((Join-Path $Work 'wait.c'))
+Set-Source 'wait.c' $source.Replace('version 1', 'version 2')
+$r = Invoke-Proc $mywc @('run', 'wait.c')
+Add-Result 'run: new version while the old one runs' ($line -eq 'version 1' -and $r.Exit -eq 0 -and $r.Out.Contains('version 2')) "$line, $(Format-Run $r)"
+if (-not $p.HasExited) { $p.Kill() }
+$p.WaitForExit()
+Start-Sleep -Milliseconds 500
+$left = @(Get-Process | Where-Object { $_.Path -and $_.Path.StartsWith($cache, 'OrdinalIgnoreCase') })
+Add-Result 'run: stopping mywc stops the program' ($line -eq 'version 1' -and $left.Count -eq 0) "still running: $($left.Count)"
+
+# --- Shells, doctor and the cache ---------------------------------------------
+Push-Location $Work
+try {
+    $text = "$(& "$env:SystemRoot\System32\cmd.exe" /d /c 'mywc run args.c -- one "two words" < hello.c')"
+    Add-Result 'cmd' ($LASTEXITCODE -eq 42 -and $text.Contains('[one][two words]')) "exit $LASTEXITCODE $text"
+    $text = "$('from a pipe' | mywc run args.c -- one 'two words')"
+    Add-Result 'PowerShell' ($LASTEXITCODE -eq 42 -and $text.Contains('[one][two words] input: from a pipe')) "exit $LASTEXITCODE $text"
+    if (Test-Path $gitBash) {
+        $text = "$(& $gitBash -c 'mywc args.c -o bash_args && ./bash_args one < hello.c; mywc run ./args.c -- one /two < hello.c')"
+        Add-Result 'Git Bash' ($LASTEXITCODE -eq 42 -and $text.Contains('[one] input')) "exit $LASTEXITCODE $text"
+    }
+} finally { Pop-Location }
+
+$r = Invoke-Proc $mywc @('doctor')
+Add-Result 'doctor' ($r.Exit -in 0, 1 -and $r.Out -match 'GCC \d+\.\d+\.\d+ works' -and $r.Out.Contains('mywc is on PATH') -and
+    $r.Out.Contains('Smart App Control')) (Format-Run $r)
+$env:CPATH = 'C:\old compiler\include'
+Test-Run 'doctor finds a leftover variable' (Invoke-Proc $mywc @('doctor')) 1 @('CPATH', 'old compiler')
+Remove-Item Env:CPATH
+Test-Run 'cache clean' (Invoke-Proc $mywc @('cache', 'clean')) 0 @('Freed')
+$left = @(Get-ChildItem $cache -ErrorAction SilentlyContinue)
+Add-Result 'the cache is empty' ((Test-Path $cache) -and $left.Count -eq 0) "$($left.Count) left"
+$left = @(Get-ChildItem $tmp)
+Add-Result 'no temporary files left' ($left.Count -eq 0) "$(($left | ForEach-Object { $_.Name }) -join ', ')"
+
+# --- Folders with non-English names -------------------------------------------
+# As on a PC whose user name has such letters: the sources, the temporary folder and the
+# cache are all below it. The name is made from character codes, because this repository
+# is English only: Turkish, Greek and Chinese letters. No old Windows code page has them
+# all, so tools that don't use UTF-8 or Unicode fail here.
+$letters = -join ([char[]] (0x11F, 0x131, 0x15F, 0x130, 0x3A9, 0x6D4B, 0x8BD5))
+$Work = Join-Path $Work "user $letters"
+$env:TMP = Join-Path $Work 'tmp'
+$env:TEMP = $env:TMP
+$env:LOCALAPPDATA = Join-Path $Work 'app data'
+$cache = Join-Path $env:LOCALAPPDATA 'My_W_Compilers\cache'
+New-Item -ItemType Directory -Force $env:TMP, $env:LOCALAPPDATA | Out-Null
+Copy-Item "$PSScriptRoot\src\*" $Work
+
+Test-Build 'folder name: C' $mywc @((Join-Path $Work 'hello.c'), '-o', (Join-Path $Work 'hello')) 'hello.exe' @('hello from C')
+Test-Build 'folder name: C++' $mywcpp @((Join-Path $Work 'hello.cpp'), '-o', (Join-Path $Work 'hellopp')) 'hellopp.exe' @('hello from C++')
+Test-Build 'folder name: LTO' $mywc @('-O2', '-flto', (Join-Path $Work 'hello.c'), '-o', (Join-Path $Work 'lto')) 'lto.exe' @('hello from C')
+$d = Invoke-Proc $mywcpp @('-shared', (Join-Path $Work 'shapes.cpp'), '-o', (Join-Path $Work 'shapes.dll'))
+Test-Build 'folder name: DLL' $mywcpp @('--mywc-dynamic', (Join-Path $Work 'use_shapes.cpp'), (Join-Path $Work 'shapes.dll'), '-o', (Join-Path $Work 'use_shapes')) `
+    'use_shapes.exe' @('caught: too few corners')
+$c = Invoke-Proc (Join-Path $tools 'windres.exe') @((Join-Path $Work 'own.rc'), '-o', (Join-Path $Work 'own.o'))
+Add-Result 'folder name: windres' ($c.Exit -eq 0 -and (Test-Path (Join-Path $Work 'own.o'))) (Format-Run $c)
+Set-Source 'broken.c' 'int main(void) { return nothing; }'
+Test-Run 'folder name: in an error message' (Invoke-Proc $mywc @('-c', (Join-Path $Work 'broken.c'))) 1 @() @($letters, 'nothing')
+
+$named = Join-Path $Work 'named'
+Set-Source 'named\main.c' "#include <stdio.h>`n#include `"value.h`"`nint main(int argc, char **argv) { printf(`"%d %s\n`", VALUE, argc > 1 ? argv[1] : `"`"); return 0; }"
+Set-Source 'named\value.h' '#define VALUE 1'
+$run = @('run', (Join-Path $named 'main.c'), '--', $letters)
+Test-Run 'folder name: run, and as an argument' (Invoke-Proc $mywc $run) 0 @("1 $letters")
+$first = Get-CachedExe 'main.exe'
+$r = Invoke-Proc $mywc $run
+Add-Result 'folder name: run from the cache' ($r.Exit -eq 0 -and $first -and (Get-CachedExe 'main.exe') -eq $first) (Format-Run $r)
+Set-Source 'named\value.h' '#define VALUE 2'
+Test-Run 'folder name: run with a changed header' (Invoke-Proc $mywc $run) 0 @("2 $letters")
+
+# mywc and its toolchain in such a folder.
+$renamed = Join-Path (Split-Path $Install) "My W $letters"
+try {
+    Rename-Item -LiteralPath $Install (Split-Path $renamed -Leaf)
+    $moved = Join-Path $renamed 'bin\mywc.exe'
+    Test-Build 'folder name of mywc: C' $moved @('hello.c', '-o', 'moved') 'moved.exe' @('hello from C')
+    Test-Build 'folder name of mywc: C++' $moved @('hello.cpp', '-o', 'movedpp') 'movedpp.exe' @('hello from C++')
+    Test-Run 'folder name of mywc: run' (Invoke-Proc $moved @('run', 'hello.c')) 0 @('hello from C')
+} catch {
+    Add-Result 'folder name of mywc' $false "$_"
+} finally {
+    if (Test-Path -LiteralPath $renamed) { Rename-Item -LiteralPath $renamed (Split-Path $Install -Leaf) }
+}
+
+# --- Result -------------------------------------------------------------------
+$failed = @($results | Where-Object { -not $_.Pass })
+$total = "$($results.Count - $failed.Count) of $($results.Count) tests passed"
+Write-Host "`n$total"
+if ($Summary) {
+    $lines = @("### mywc: $total", '', '| Test | Result | Detail |', '|---|---|---|') + ($results | ForEach-Object {
+            "| $($_.Test) | $(if ($_.Pass) { 'pass' } else { '**FAIL**' }) | $($_.Detail -replace '\|', '\|') |" })
+    [IO.File]::AppendAllText($Summary, ($lines -join "`n") + "`n")
+}
+exit [int]($failed.Count -gt 0)

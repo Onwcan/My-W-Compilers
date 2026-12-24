@@ -1,0 +1,155 @@
+//! The GCC toolchain that belongs to this mywc.
+
+use std::collections::BTreeSet;
+use std::ffi::OsString;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+
+use crate::args::{Language, LinkFiles, Result};
+use crate::{explain, pe, win};
+
+const TARGET: &str = "x86_64-w64-mingw32";
+
+/// Exit code of a program that Smart App Control stopped because of one of its DLLs.
+const DLL_BLOCKED: i32 = 0xC0E9_0002_u32 as i32;
+
+pub struct Toolchain {
+    /// `<install folder>\toolchain`
+    pub root: PathBuf,
+    pub link: LinkFiles,
+}
+
+/// `\\?\C:\x` -> `C:\x`. GCC doesn't understand the long form.
+pub fn plain(path: PathBuf) -> PathBuf {
+    match path.to_str().and_then(|p| p.strip_prefix(r"\\?\")) {
+        Some(p) if !p.starts_with("UNC\\") => p.into(),
+        _ => path,
+    }
+}
+
+impl Toolchain {
+    /// Finds the toolchain next to mywc's own folder. GCCs on PATH are never used.
+    pub fn find() -> Result<Toolchain> {
+        let exe = std::env::current_exe().map_err(|e| format!("can't find my own folder: {e}"))?;
+        // The second try is for links: winget puts one on PATH instead of the real file.
+        let real = std::fs::canonicalize(&exe).map(plain).unwrap_or_else(|_| exe.clone());
+        for exe in [&exe, &real] {
+            let Some(install) = exe.parent().and_then(Path::parent) else { continue };
+            let root = install.join("toolchain");
+            if root.join(r"bin\gcc.exe").is_file() {
+                return Ok(Toolchain {
+                    root,
+                    link: LinkFiles { dir: install.join("share").join("link") },
+                });
+            }
+        }
+        Err(format!(
+            "the GCC toolchain is missing: there is no ..\\toolchain\\bin\\gcc.exe next to the \
+             folder of {}. mywc works only inside its complete folder; unpack the zip again.",
+            real.display()
+        ))
+    }
+
+    pub fn bin(&self) -> PathBuf {
+        self.root.join("bin")
+    }
+
+    pub fn compiler(&self, language: Language) -> PathBuf {
+        self.bin().join(match language {
+            Language::C => "gcc.exe",
+            Language::Cpp => "g++.exe",
+        })
+    }
+
+    /// Runs the compiler on the user's console and returns its exit code.
+    pub fn compile(&self, language: Language, args: &[OsString]) -> Result<i32> {
+        let compiler = self.compiler(language);
+        let console = win::Utf8Console::new();
+        let status = Command::new(&compiler).args(args).status();
+        drop(console);
+        let code = match status {
+            Ok(status) => status.code().unwrap_or(1),
+            Err(e) if e.raw_os_error() == Some(win::ERROR_BLOCKED) => {
+                return Err(explain::TOOL_BLOCKED.into())
+            }
+            Err(e) => return Err(format!("can't start {}: {e}", compiler.display())),
+        };
+        // GCC reports a blocked part of itself only as a failed CreateProcess.
+        if code != 0
+            && win::smart_app_control() == win::SmartAppControl::On
+            && !self.blocked_programs().is_empty()
+        {
+            eprintln!("mywc: {}", explain::TOOL_BLOCKED);
+        }
+        Ok(code)
+    }
+
+    /// The programs that take part in a build.
+    fn programs(&self) -> Vec<PathBuf> {
+        let mut found = vec![self.bin().join("gcc.exe"), self.bin().join("g++.exe")];
+        let tools = self.root.join(TARGET).join("bin");
+        found.extend(["as.exe", "ld.exe"].map(|name| tools.join(name)));
+        let versions = self.root.join("libexec").join("gcc").join(TARGET);
+        for version in std::fs::read_dir(versions).into_iter().flatten().flatten() {
+            let folder = version.path();
+            found.extend(["cc1.exe", "cc1plus.exe", "collect2.exe"].map(|name| folder.join(name)));
+        }
+        found
+    }
+
+    /// The programs that Smart App Control doesn't let start right now.
+    pub fn blocked_programs(&self) -> Vec<PathBuf> {
+        let blocked = |program: &PathBuf| {
+            let status = Command::new(program)
+                .arg("--version")
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status();
+            match status {
+                Ok(status) => status.code() == Some(DLL_BLOCKED),
+                Err(e) => e.raw_os_error() == Some(win::ERROR_BLOCKED),
+            }
+        };
+        self.programs().into_iter().filter(blocked).collect()
+    }
+
+    /// Copies GCC's runtime DLLs that `program` needs next to it, so that it also runs
+    /// outside this toolchain. Returns the names of the DLLs that were new or different.
+    pub fn copy_runtime(&self, program: &Path) -> Result<Vec<String>> {
+        let folder = program.parent().unwrap_or(Path::new(""));
+        let mut copied = Vec::new();
+        let mut seen = BTreeSet::new();
+        let mut waiting = pe::imports(&std::fs::read(program).unwrap_or_default());
+        while let Some(name) = waiting.pop() {
+            // Windows' own DLLs aren't in our folder, so they are skipped here.
+            if !seen.insert(name.to_ascii_lowercase()) {
+                continue;
+            }
+            let Ok(ours) = std::fs::read(self.bin().join(&name)) else { continue };
+            waiting.extend(pe::imports(&ours));
+            let target = folder.join(&name);
+            if std::fs::read(&target).is_ok_and(|there| there == ours) {
+                continue;
+            }
+            std::fs::write(&target, &ours)
+                .map_err(|e| format!("can't copy {name} to {}: {e}", target.display()))?;
+            copied.push(name);
+        }
+        copied.sort();
+        Ok(copied)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn plain_paths() {
+        assert_eq!(plain(r"\\?\C:\a b\c".into()), PathBuf::from(r"C:\a b\c"));
+        for same in [r"C:\a", r"\\?\UNC\server\share", r"\\server\share"] {
+            assert_eq!(plain(same.into()), PathBuf::from(same));
+        }
+    }
+}

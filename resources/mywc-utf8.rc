@@ -1,0 +1,5 @@
+/* SPDX-License-Identifier: 0BSD
+   Compiled to default-manifest.o, the name GCC looks for. Language 0 marks it as a
+   default: ld drops it when a program brings its own manifest. */
+LANGUAGE 0, 0
+1 24 "mywc-utf8.manifest"

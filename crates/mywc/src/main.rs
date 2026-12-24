@@ -1,0 +1,111 @@
+//! mywc and mywcpp: gcc and g++ for Windows 11 with good defaults, plus `run`.
+
+mod args;
+mod cache;
+mod doctor;
+mod explain;
+mod pe;
+mod run;
+mod toolchain;
+mod win;
+
+use std::ffi::{OsStr, OsString};
+use std::path::PathBuf;
+
+use args::{Language, Own, Result};
+use toolchain::Toolchain;
+
+const HELP: &str = "\
+Build and run C and C++ programs with GCC.
+
+  mywc main.c -o main           build main.exe; every gcc option works
+  mywc run main.c               build and run in one step
+  mywc run main.c -- one two    the same, with arguments for the program
+  mywcpp main.cpp -o main       the same commands for C++
+  mywc doctor                   check the setup and explain problems
+  mywc cache clean              delete the programs that run has kept
+  mywc help                     this text
+
+Options of run, before --:
+  --debug    for finding bugs: no optimization, checks in the C++ library
+  --fast     full optimization, no debug information
+  --time     show the time and memory that the program used
+
+Options for every build:
+  --mywc-stack=SIZE   stack size, such as 8M (default: 256M)
+  --mywc-dynamic      use the runtime DLLs and copy them next to the program; for
+                      programs that share C++ objects or exceptions with a DLL
+  --mywc-no-utf8      leave out the UTF-8 setup of the program and its console
+  --mywc-no-pipe      run only: don't add gcc's -pipe
+";
+
+fn main() {
+    // The shell and the program that we start handle Ctrl+C.
+    win::leave_ctrl_c_to_program();
+    let args: Vec<OsString> = std::env::args_os().skip(1).collect();
+    let code = dispatch(command_language(), args).unwrap_or_else(|message| {
+        eprintln!("mywc: {message}");
+        1
+    });
+    std::process::exit(code);
+}
+
+/// mywcpp.exe is the same program under another name.
+fn command_language() -> Language {
+    let exe = std::env::current_exe().unwrap_or_default();
+    let name = exe.file_stem().and_then(OsStr::to_str).unwrap_or("").to_ascii_lowercase();
+    if name == "mywcpp" {
+        Language::Cpp
+    } else {
+        Language::C
+    }
+}
+
+fn dispatch(command: Language, mut args: Vec<OsString>) -> Result<i32> {
+    // Only the first word can be one of our commands; everything else belongs to gcc.
+    match args.first().and_then(|a| a.to_str()) {
+        None if args.is_empty() => {
+            eprint!("{HELP}");
+            Ok(1)
+        }
+        Some("help") => {
+            print!("{HELP}");
+            Ok(0)
+        }
+        Some("run") => run::run(command, args.split_off(1)),
+        Some("doctor") => Ok(doctor::doctor()),
+        Some("cache") => clean_cache(&args[1..]),
+        _ => compile(command, args),
+    }
+}
+
+/// Plain mode: gcc's own command line, with our defaults in front.
+fn compile(command: Language, args: Vec<OsString>) -> Result<i32> {
+    let (own, args) = Own::take(args)?;
+    let toolchain = Toolchain::find()?;
+    let seen = args::expand_files(&args);
+    let mut gcc = args::defaults(&own, &seen, &toolchain.link);
+    gcc.extend(args);
+    let code = toolchain.compile(args::language(command, &seen), &gcc)?;
+    if code == 0 {
+        if let Some(program) = args::shared_runtime_output(&own, &seen) {
+            for name in toolchain.copy_runtime(&program)? {
+                eprintln!("mywc: copied {name} next to {}", program.display());
+            }
+        }
+    }
+    Ok(code)
+}
+
+fn clean_cache(args: &[OsString]) -> Result<i32> {
+    if args != ["clean"] {
+        return Err("the only cache command is: mywc cache clean".into());
+    }
+    let root: PathBuf = cache::root()?;
+    let (left, freed) = cache::clean(&root);
+    println!("Freed {:.1} MB.", freed as f64 / f64::from(1 << 20));
+    if left > 0 {
+        println!("{left} programs are still running and stay in the cache.");
+    }
+    Ok(0)
+}

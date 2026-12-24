@@ -1,0 +1,13 @@
+[package]
+name = "mywc"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.89"
+license = "Apache-2.0"
+description = "An easy way to use GCC on Windows 11"
+repository = "https://github.com/Onwcan/My-W-Compilers"
+publish = false
+
+# No dependencies on purpose: everything mywc needs is in the standard library and in
+# Windows itself, and every file we ship has to be built from source that we can sign.
+[dependencies]

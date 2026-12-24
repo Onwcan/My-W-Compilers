@@ -1,0 +1,186 @@
+//! `mywc doctor`: looks for problems with the setup and explains them. Changes nothing.
+
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+use crate::toolchain::Toolchain;
+use crate::win::{self, SmartAppControl};
+use crate::{cache, run};
+
+/// Prints the results and counts the problems.
+struct Report {
+    problems: i32,
+}
+
+impl Report {
+    fn ok(&self, text: &str) {
+        println!("[ok] {text}");
+    }
+
+    fn note(&self, text: &str) {
+        println!("[--] {text}");
+    }
+
+    fn problem(&mut self, text: &str) {
+        self.problems += 1;
+        println!("[!!] {text}");
+    }
+}
+
+/// Folders on PATH that contain `file`, each folder once.
+fn on_path(file: &str) -> Vec<PathBuf> {
+    let mut found: Vec<PathBuf> = Vec::new();
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    for folder in std::env::split_paths(&path) {
+        let known = found.iter().any(|f| same_folder(f, &folder));
+        if !known && folder.is_absolute() && folder.join(file).is_file() {
+            found.push(folder);
+        }
+    }
+    found
+}
+
+fn same_folder(a: &Path, b: &Path) -> bool {
+    match (std::fs::canonicalize(a), std::fs::canonicalize(b)) {
+        (Ok(a), Ok(b)) => a == b,
+        _ => a == b,
+    }
+}
+
+fn list(folders: &[PathBuf]) -> String {
+    folders.iter().map(|f| format!("\n       {}", f.display())).collect()
+}
+
+pub fn doctor() -> i32 {
+    let mut report = Report { problems: 0 };
+    println!("mywc {}\n", env!("CARGO_PKG_VERSION"));
+    let toolchain = check_toolchain(&mut report);
+    check_smart_app_control(&mut report);
+    check_path(&mut report, toolchain.as_ref());
+    check_variables(&mut report);
+    check_console(&report);
+    if let Ok(root) = cache::root() {
+        let (programs, bytes) = cache::size(&root);
+        report.note(&format!(
+            "The cache of \"mywc run\" holds {programs} programs, {:.1} MB: {}\n     \
+             Empty it with: mywc cache clean",
+            bytes as f64 / f64::from(1 << 20),
+            root.display()
+        ));
+    }
+    match report.problems {
+        0 => println!("\nNo problems found."),
+        1 => println!("\n1 problem found."),
+        n => println!("\n{n} problems found."),
+    }
+    i32::from(report.problems > 0)
+}
+
+fn check_toolchain(report: &mut Report) -> Option<Toolchain> {
+    let toolchain = match Toolchain::find() {
+        Ok(toolchain) => toolchain,
+        Err(e) => {
+            report.problem(&e);
+            return None;
+        }
+    };
+    let blocked = toolchain.blocked_programs();
+    let version = Command::new(toolchain.bin().join("gcc.exe")).arg("-dumpfullversion").output();
+    match version {
+        _ if !blocked.is_empty() => report.problem(&format!(
+            "Windows Smart App Control blocks parts of the toolchain:{}\n     This preview \
+             isn't signed yet, so it works reliably only where Smart App Control is off.",
+            list(&blocked)
+        )),
+        Ok(v) if v.status.success() => report.ok(&format!(
+            "GCC {} works: {}",
+            String::from_utf8_lossy(&v.stdout).trim(),
+            toolchain.root.display()
+        )),
+        Ok(v) => report.problem(&format!("gcc doesn't work: it ended with {}", v.status)),
+        Err(e) => report.problem(&format!("gcc doesn't start: {e}")),
+    }
+    Some(toolchain)
+}
+
+fn check_smart_app_control(report: &mut Report) {
+    match win::smart_app_control() {
+        SmartAppControl::Off => report.ok("Smart App Control is off."),
+        SmartAppControl::On => report.problem(
+            "Smart App Control is on. It can block every program you build, because new\n     \
+             programs have no trusted signature, and nobody can predict which ones. A blocked\n     \
+             program is not a bug in your code. Only you can decide to turn it off (Windows\n     \
+             Security > App & browser control); that lowers the protection of the whole PC.",
+        ),
+        SmartAppControl::Evaluation => report.note(
+            "Smart App Control is in evaluation mode: it blocks nothing now, but Windows may\n     \
+             turn it on by itself. It can then block programs you build.",
+        ),
+        SmartAppControl::Unknown => report.note("Smart App Control: this Windows doesn't say."),
+    }
+}
+
+fn check_path(report: &mut Report, toolchain: Option<&Toolchain>) {
+    let own = std::env::current_exe().ok().and_then(|e| e.parent().map(PathBuf::from));
+    let mywc = on_path("mywc.exe");
+    match (&own, mywc.first()) {
+        (Some(own), Some(first)) if same_folder(own, first) => {
+            report.ok("mywc is on PATH, so it works in every folder.");
+        }
+        (Some(own), Some(first)) => report.problem(&format!(
+            "Another mywc comes first on PATH: {}\n     This one is in {}",
+            first.display(),
+            own.display()
+        )),
+        (Some(own), None) => report.problem(&format!(
+            "mywc isn't on PATH, so you have to type its full path. Add this folder to PATH:\n     \
+             {}",
+            own.display()
+        )),
+        (None, _) => {}
+    }
+    let foreign = |file: &str| -> Vec<PathBuf> {
+        let ours = toolchain.map(Toolchain::bin);
+        on_path(file).into_iter().filter(|f| !ours.iter().any(|o| same_folder(o, f))).collect()
+    };
+    let mut compilers = foreign("gcc.exe");
+    for folder in foreign("g++.exe") {
+        if !compilers.contains(&folder) {
+            compilers.push(folder);
+        }
+    }
+    if !compilers.is_empty() {
+        report.note(&format!("Other GCCs are on PATH. mywc never uses them:{}", list(&compilers)));
+    }
+    let runtimes = foreign("libstdc++-6.dll");
+    if !runtimes.is_empty() {
+        report.note(&format!(
+            "Other copies of libstdc++-6.dll are on PATH. Programs built with mywc don't need \
+             this\n     DLL. Only with --mywc-dynamic, keep the DLLs that mywc puts next to the \
+             program:{}",
+            list(&runtimes)
+        ));
+    }
+}
+
+fn check_variables(report: &mut Report) {
+    for name in run::GCC_VARIABLES {
+        if let Some(value) = std::env::var_os(name) {
+            report.problem(&format!(
+                "The variable {name} is set and changes what GCC does, usually left over from \
+                 another\n     compiler: {}",
+                value.to_string_lossy()
+            ));
+        }
+    }
+}
+
+fn check_console(report: &Report) {
+    if !matches!(win::console_code_page(), 0 | 65001) {
+        report.note(
+            "In PowerShell, text that you capture or pipe from a program ($x = ./main) can come \
+             out\n     garbled if it isn't plain English. This fixes it for the window:\n     \
+             [Console]::OutputEncoding = [Text.Encoding]::UTF8",
+        );
+    }
+}
