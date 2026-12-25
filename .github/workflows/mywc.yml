@@ -1,6 +1,7 @@
 # The mywc front-end: checks and unit tests, then the zip with the toolchain in it and
 # its tests. The toolchain is not built here; it comes from the newest successful
-# "toolchain (Linux cross build)" run, which GitHub keeps for 14 days.
+# "toolchain (Linux cross build)" run, which GitHub keeps for 14 days. When such a run
+# succeeds, this workflow starts by itself and tests the new toolchain.
 name: mywc
 
 on:
@@ -15,6 +16,10 @@ on:
       - '.cargo/**'
       - '.github/workflows/mywc.yml'
   pull_request:
+  workflow_run:
+    workflows: ['toolchain (Linux cross build)']
+    types: [completed]
+    branches: [main]
   workflow_dispatch:
 
 permissions:
@@ -23,13 +28,15 @@ permissions:
 
 concurrency:
   group: mywc-${{ github.ref }}
-  cancel-in-progress: true
+  # A toolchain build that failed or was cancelled must not stop a run of a push.
+  cancel-in-progress: ${{ github.event_name != 'workflow_run' }}
 
 env:
   RUSTUP_TOOLCHAIN: 1.99.1
 
 jobs:
   build:
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
     runs-on: windows-2025
     timeout-minutes: 40
     steps:
@@ -61,9 +68,22 @@ jobs:
           GH_REPO: ${{ github.repository }}
           BRANCH: ${{ github.event.repository.default_branch }}
         run: |
-          $run = gh run list --workflow toolchain-cross.yml --branch $env:BRANCH --event workflow_dispatch --status success --limit 1 --json databaseId --jq '.[0].databaseId'
+          $run, $commit = (gh run list --workflow toolchain-cross.yml --branch $env:BRANCH --event workflow_dispatch --status success --limit 1 --json 'databaseId,headSha' --jq '.[0] | "\(.databaseId) \(.headSha)"') -split ' '
           if ($run -notmatch '^\d+$') { throw 'No successful toolchain build found. Start "toolchain (Linux cross build)" first.' }
-          "Toolchain from run $run"
+          "Toolchain from run $run, commit $commit"
+
+          # Does it have everything that this commit has? These three don't go into it.
+          $other = '^toolchain/(README\.md|build-native\.sh|test)$'
+          $built = gh api "repos/$env:GH_REPO/contents/toolchain?ref=$commit" --jq '.[] | "\(.sha) \(.path)"'
+          if ($LASTEXITCODE -ne 0) { throw "Can't read the toolchain folder of commit $commit." }
+          $here = git ls-tree --format='%(objectname) %(path)' HEAD toolchain/
+          $changed = @(Compare-Object $built $here | ForEach-Object { ($_.InputObject -split ' ', 2)[1] } | Where-Object { $_ -notmatch $other } | Sort-Object -Unique)
+          if ($changed) {
+            $text = "The newest toolchain build (run $run) is older than the changes in $($changed -join ', '), so tests that need them fail. Start `"toolchain (Linux cross build)`". When it is green, this workflow runs again by itself."
+            "::warning title=Old toolchain::$text"
+            "**Old toolchain:** $text`n" >> $env:GITHUB_STEP_SUMMARY
+          }
+
           gh run download $run --name toolchain-cross --dir "$env:RUNNER_TEMP\artifact"
           if ($LASTEXITCODE -ne 0) { throw "Run $run has no toolchain any more (GitHub deletes it after 14 days). Start `"toolchain (Linux cross build)`" again." }
           New-Item -ItemType Directory -Force "$env:RUNNER_TEMP\tc" | Out-Null

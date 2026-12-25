@@ -169,6 +169,18 @@ Set-Source 'spaces.rc' "#include `"value.h`"`nVALUE RCDATA { `"text from a resou
 $c = Invoke-Proc (Join-Path $tools 'windres.exe') @('-I', (Join-Path $Work 'inc dir'), (Join-Path $Work 'spaces.rc'), '-o', 'spaces.o')
 Add-Result 'windres: folders with spaces' ($c.Exit -eq 0 -and (Test-HasText (Join-Path $Work 'spaces.o') 'text from a resource')) (Format-Run $c)
 
+Set-Source 'Makefile' "made.exe: hello.c`n`tgcc -static -o `$@ `$<`n"
+$path = $env:PATH
+$env:PATH = "$tools;$path"
+Test-Build 'plain make' (Join-Path $tools 'mingw32-make.exe') @() 'made.exe' @('hello from C')
+$env:PATH = $path
+
+# gdb's Python, which shows the vector's values, finds its files from gdb's own folder.
+Set-Source 'values.cpp' "#include <vector>`nvoid stop_here() {}`nint main() { std::vector<int> numbers{1, 2, 3}; stop_here(); }"
+$c = Invoke-Proc (Join-Path $tools 'g++.exe') @('-g', '-O0', '-static', 'values.cpp', '-o', 'values')
+$r = Invoke-Proc (Join-Path $tools 'gdb.exe') @('-nh', '-batch', '-ex', 'break stop_here', '-ex', 'run', '-ex', 'up', '-ex', 'print numbers', '-ex', 'kill', 'values.exe')
+Add-Result 'plain gdb' ($c.Exit -eq 0 -and $r.Out.Contains('$1 = std::vector of length 3, capacity 3 = {1, 2, 3}')) "g++ $(Format-Run $c); gdb $(Format-Run $r)"
+
 $r = Invoke-Proc $mywc @('bounds.cpp', 'missing.c', '-o', 'x')
 Add-Result 'compiler errors' ($r.Exit -eq 1 -and $r.Err -match 'missing\.c') (Format-Run $r)
 Test-Run 'unknown --mywc- option' (Invoke-Proc $mywc @('--mywc-typo', 'hello.c')) 1 @() @('--mywc-typo')

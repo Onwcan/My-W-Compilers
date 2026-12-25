@@ -157,7 +157,8 @@ resources/           files that mywc links into programs: UTF-8 manifest, consol
 packaging/           puts mywc and the toolchain together into the zip
 tests/               tests of the finished folder, with sample programs
 toolchain/           the GCC toolchain build: scripts, pinned sources, patches, tests
-.github/workflows/   CI: mywc (on every change) and the two toolchain builds (by hand)
+.github/workflows/   CI: mywc (on every change and after a toolchain build) and the two
+                     toolchain builds (by hand)
 LICENSE              Apache License 2.0
 ```
 

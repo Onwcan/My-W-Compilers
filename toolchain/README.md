@@ -116,7 +116,9 @@ where it stopped. Each step's output is in `WORK/logs/<step>.log`, and the step
 times are in `WORK/timings.txt`.
 
 The workflows run only when started by hand: in the Actions tab, or with
-`gh workflow run toolchain-cross.yml` / `gh workflow run toolchain-native.yml`.
+`gh workflow run toolchain-cross.yml` / `gh workflow run toolchain-native.yml`. After a
+successful Linux build on `main`, the `mywc` workflow starts by itself and tests the
+new toolchain together with `mywc`.
 
 ## Testing a release candidate
 
