@@ -65,6 +65,18 @@ function Add-Result([string] $Name, [bool] $Pass, [string] $Detail) {
     Write-Host ("[{0}] {1}: {2}" -f $mark, $Name, $Detail)
 }
 
+# Gives a folder another name. Windows refuses that while any file below it is open, and a
+# virus scanner, for example, can open one for a moment. So this tries again for a while.
+function Rename-Folder([string] $Path, [string] $NewName) {
+    $clock = [Diagnostics.Stopwatch]::StartNew()
+    while ($true) {
+        try { Rename-Item -LiteralPath $Path $NewName; break } catch {
+            if ($clock.Elapsed.TotalSeconds -gt 30) { throw "tried for 30 s: $_" }
+        }
+        Start-Sleep -Milliseconds 100
+    }
+}
+
 # Quotes one argument the way CommandLineToArgvW reads it.
 function ConvertTo-Arg([string] $a) {
     if ($a -ne '' -and $a -notmatch '[\s"]') { return $a }
@@ -475,7 +487,7 @@ New-Item -ItemType Directory -Force (Join-Path $rcDir 'inc dir') | Out-Null
 $rcOut = Join-Path $rcDir 'text.o'
 $spaced = Join-Path (Split-Path $Toolchain) 'my tools'
 try {
-    Rename-Item -LiteralPath $Toolchain (Split-Path $spaced -Leaf)
+    Rename-Folder $Toolchain (Split-Path $spaced -Leaf)
     $bin = Join-Path $spaced 'bin'
     Test-Program 'folder with a space: gcc' 'gcc.exe' `
         @('-static', 'hello.c', '-o', 'space_c.exe') 'space_c.exe' @('recursion: 100')
@@ -488,7 +500,9 @@ try {
 } catch {
     Add-Result 'folder with a space' $false "$_"
 } finally {
-    if (-not (Test-Path -LiteralPath $Toolchain)) { Rename-Item -LiteralPath $spaced (Split-Path $Toolchain -Leaf) }
+    if (-not (Test-Path -LiteralPath $Toolchain)) {
+        try { Rename-Folder $spaced (Split-Path $Toolchain -Leaf) } catch { Add-Result 'folder with a space: old name again' $false "$_" }
+    }
     $bin = Join-Path $Toolchain 'bin'
 }
 

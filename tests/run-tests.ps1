@@ -56,6 +56,18 @@ function Add-Result([string] $Name, [bool] $Pass, [string] $Detail) {
     Write-Host ("[{0}] {1}: {2}" -f $mark, $Name, $Detail)
 }
 
+# Gives a folder another name. Windows refuses that while any file below it is open, and a
+# virus scanner, for example, can open one for a moment. So this tries again for a while.
+function Rename-Folder([string] $Path, [string] $NewName) {
+    $clock = [Diagnostics.Stopwatch]::StartNew()
+    while ($true) {
+        try { Rename-Item -LiteralPath $Path $NewName; break } catch {
+            if ($clock.Elapsed.TotalSeconds -gt 30) { throw "tried for 30 s: $_" }
+        }
+        Start-Sleep -Milliseconds 100
+    }
+}
+
 # Quotes one argument the way Windows programs read it.
 function ConvertTo-Arg([string] $a) {
     if ($a -ne '' -and $a -notmatch '[\s"]') { return $a }
@@ -357,7 +369,7 @@ Test-Run 'folder name: run with a changed header' (Invoke-Proc $mywc $run) 0 @("
 # mywc and its toolchain in such a folder.
 $renamed = Join-Path (Split-Path $Install) "My W $letters"
 try {
-    Rename-Item -LiteralPath $Install (Split-Path $renamed -Leaf)
+    Rename-Folder $Install (Split-Path $renamed -Leaf)
     $moved = Join-Path $renamed 'bin\mywc.exe'
     Test-Build 'folder name of mywc: C' $moved @('hello.c', '-o', 'moved') 'moved.exe' @('hello from C')
     Test-Build 'folder name of mywc: C++' $moved @('hello.cpp', '-o', 'movedpp') 'movedpp.exe' @('hello from C++')
@@ -365,7 +377,9 @@ try {
 } catch {
     Add-Result 'folder name of mywc' $false "$_"
 } finally {
-    if (Test-Path -LiteralPath $renamed) { Rename-Item -LiteralPath $renamed (Split-Path $Install -Leaf) }
+    if (Test-Path -LiteralPath $renamed) {
+        try { Rename-Folder $renamed (Split-Path $Install -Leaf) } catch { Add-Result 'folder name of mywc: old name again' $false "$_" }
+    }
 }
 
 # --- Result -------------------------------------------------------------------
