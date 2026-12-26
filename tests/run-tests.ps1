@@ -353,6 +353,38 @@ Start-Sleep -Milliseconds 500
 $left = @(Get-Process | Where-Object { $_.Path -and $_.Path.StartsWith($cache, 'OrdinalIgnoreCase') })
 Add-Result 'run: stopping mywc stops the program' ($line -eq 'version 1' -and $left.Count -eq 0) "still running: $($left.Count)"
 
+# --- gdb and VS Code ----------------------------------------------------------
+# Does what VS Code does with the files. test-vscode.ps1 uses the real one.
+Test-Run 'init vscode' (Invoke-Proc $mywc @('init', 'vscode')) 0 @('ready for VS Code')
+$settings = Join-Path $Work '.vscode'
+New-Item -ItemType Directory -Force $settings | Out-Null # if init failed, the later tests still run
+function Read-Settings([string] $Name, [string] $Source) {
+    $base = [IO.Path]::GetFileNameWithoutExtension($Source)
+    $text = (Get-Content (Join-Path $settings $Name) | Where-Object { $_ -notmatch '^\s*//' }) -join "`n"
+    $text = $text.Replace('${file}', $Source).Replace('${fileDirname}\\', '').Replace('${fileBasenameNoExtension}', $base)
+    try { $text | ConvertFrom-Json } catch { throw "$Name is no valid JSON: $_" }
+}
+try {
+    $build, $run = (Read-Settings 'tasks.json' 'values.cpp').tasks
+    $c = Invoke-Proc $mywc $build.args
+    $debug = (Read-Settings 'launch.json' 'values.cpp').configurations[0]
+    Add-Result 'VS Code: the build task' ($build.command -eq 'mywc' -and $c.Exit -eq 0 -and (Test-Path (Join-Path $Work $debug.program))) (Format-Run $c)
+    $gdb = @('-nh', '-batch', '-ex', 'break stop_here', '-ex', 'run', '-ex', 'up', '-ex', 'print numbers', '-ex', 'kill', $debug.program)
+    $shown = 'std::vector of length 3, capacity 3 = {1, 2, 3}'
+    Test-Run 'gdb' (Invoke-Proc $mywc (@('gdb') + $gdb)) 0 @("`$1 = $shown")
+    Test-Run 'VS Code: the debugger' (Invoke-Proc (Join-Path (Split-Path $mywc) $debug.miDebuggerPath) (@('--interpreter=mi') + $gdb)) 0 @('=breakpoint-created', $shown)
+    $run = (Read-Settings 'tasks.json' 'hello.cpp').tasks[1]
+    Test-Run 'VS Code: the run task' (Invoke-Proc $mywc $run.args) 0 @('hello from C++')
+    $names = "$((Read-Settings 'c_cpp_properties.json' '').configurations[0].compilerPath) $((Read-Settings 'extensions.json' '').recommendations)"
+    Add-Result 'VS Code: the other files' ($names -eq 'mywc.exe ms-vscode.cpptools') $names
+} catch { Add-Result 'VS Code: the files' $false "$_" }
+# VS Code asks the compiler these two questions for IntelliSense.
+Test-Run 'VS Code: headers and macros' (Invoke-Proc $mywc @('-xc++', '-E', '-dM', '-Wp,-v', 'nul')) 0 @('#define __GNUC__ ', '#define __cplusplus ') @('include')
+[IO.File]::WriteAllText((Join-Path $settings 'launch.json'), '{}')
+Remove-Item (Join-Path $settings 'tasks.json') -ErrorAction SilentlyContinue
+Test-Run 'init vscode: other settings stay' (Invoke-Proc $mywc @('init', 'vscode')) 1 @() @('launch.json')
+Add-Result 'init vscode: and nothing is written' ([IO.File]::ReadAllText((Join-Path $settings 'launch.json')) -eq '{}' -and -not (Test-Path (Join-Path $settings 'tasks.json'))) $settings
+
 # --- License notices ----------------------------------------------------------
 $file = Join-Path $Work 'THIRD-PARTY-NOTICES.txt'
 Test-Run 'notices' (Invoke-Proc $mywc @('notices')) 0 @('THIRD-PARTY-NOTICES.txt')

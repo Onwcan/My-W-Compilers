@@ -19,6 +19,8 @@ Use
      mywc main.c -o main        build main.exe
      mywc run main.c            build and run in one step
      mywcpp main.cpp -o main    the same for C++
+     mywc gdb main.exe          find bugs with gdb; build with -g first
+     mywc init vscode           set up a project folder for VS Code
      mywc notices               write the license notices to share with a program
      mywc help                  all commands and options
 

@@ -8,12 +8,16 @@
   CI and test PCs: it changes the PC that it runs on.
   Works in Windows PowerShell 5.1. Exits with 1 if a test fails.
 
+.PARAMETER VSCode
+  Tests the package with VS Code too, which gets downloaded (test-vscode.ps1).
+
 .EXAMPLE
   powershell -File .\test-msix.ps1 -Package C:\t\My_W_Compilers-0.2.0-store.msix -Work C:\t\work
 #>
 param(
     [Parameter(Mandatory = $true)] [string] $Package,
     [Parameter(Mandatory = $true)] [string] $Work,
+    [switch] $VSCode,
     [string] $Summary = $env:GITHUB_STEP_SUMMARY
 )
 
@@ -125,6 +129,12 @@ try {
     if ($Summary) { $options += '-Summary', $Summary }
     powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File "$PSScriptRoot\run-tests.ps1" $options | Out-Host
     Add-Result 'all tests of the zip' ($LASTEXITCODE -eq 0) "exit $LASTEXITCODE"
+    if ($VSCode) {
+        $options = @('-Commands', (Split-Path $alias), '-Toolchain', "$($app.InstallLocation)\toolchain", '-Work', "$Work\vscode", '-Package')
+        if ($Summary) { $options += '-Summary', $Summary }
+        powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File "$PSScriptRoot\test-vscode.ps1" $options | Out-Host
+        Add-Result 'VS Code' ($LASTEXITCODE -eq 0) "exit $LASTEXITCODE"
+    }
 } catch {
     Add-Result 'the test itself' $false "$_"
 } finally {

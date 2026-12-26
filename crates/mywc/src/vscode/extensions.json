@@ -1,0 +1,4 @@
+// Made by "mywc init vscode". VS Code offers to install these.
+{
+  "recommendations": ["ms-vscode.cpptools"]
+}

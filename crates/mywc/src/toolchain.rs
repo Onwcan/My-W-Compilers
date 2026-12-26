@@ -27,6 +27,13 @@ pub fn plain(path: PathBuf) -> PathBuf {
     }
 }
 
+fn cant_start(tool: &Path, error: &std::io::Error) -> String {
+    match error.raw_os_error() {
+        Some(win::ERROR_BLOCKED) => explain::TOOL_BLOCKED.into(),
+        _ => format!("can't start {}: {error}", tool.display()),
+    }
+}
+
 impl Toolchain {
     /// Finds the toolchain next to mywc's own folder. GCCs on PATH are never used.
     pub fn find() -> Result<Toolchain> {
@@ -69,10 +76,7 @@ impl Toolchain {
         drop(console);
         let code = match status {
             Ok(status) => status.code().unwrap_or(1),
-            Err(e) if e.raw_os_error() == Some(win::ERROR_BLOCKED) => {
-                return Err(explain::TOOL_BLOCKED.into())
-            }
-            Err(e) => return Err(format!("can't start {}: {e}", compiler.display())),
+            Err(e) => return Err(cant_start(&compiler, &e)),
         };
         // GCC reports a blocked part of itself only as a failed CreateProcess.
         if code != 0
@@ -82,6 +86,15 @@ impl Toolchain {
             eprintln!("mywc: {}", explain::TOOL_BLOCKED);
         }
         Ok(code)
+    }
+
+    /// Runs gdb and returns its exit code.
+    pub fn debug(&self, args: &[OsString]) -> Result<i32> {
+        let gdb = self.bin().join("gdb.exe");
+        let mut child = Command::new(&gdb).args(args).spawn().map_err(|e| cant_start(&gdb, &e))?;
+        win::end_with_us(&child);
+        let status = child.wait().map_err(|e| format!("lost the running gdb: {e}"))?;
+        Ok(status.code().unwrap_or(1))
     }
 
     /// The programs that take part in a build.

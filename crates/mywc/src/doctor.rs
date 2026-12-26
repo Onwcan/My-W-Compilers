@@ -32,6 +32,19 @@ fn on_path(file: &str) -> Vec<PathBuf> {
     path_folders(|folder| folder.join(file).is_file())
 }
 
+/// The folders on PATH that have the command mywc.
+fn mywc_folders() -> Vec<PathBuf> {
+    path_folders(|folder| {
+        let mywc = folder.join("mywc.exe");
+        mywc.is_file() || win::is_alias(&mywc)
+    })
+}
+
+/// Whether other programs find a command named mywc.
+pub fn on_path_as_command() -> bool {
+    !mywc_folders().is_empty()
+}
+
 fn path_folders(fits: impl Fn(&Path) -> bool) -> Vec<PathBuf> {
     let mut found: Vec<PathBuf> = Vec::new();
     let path = std::env::var_os("PATH").unwrap_or_default();
@@ -129,10 +142,7 @@ fn check_smart_app_control(report: &mut Report) {
 fn check_path(report: &mut Report, toolchain: Option<&Toolchain>) {
     let packaged = win::package_family().is_some();
     let own = std::env::current_exe().ok().and_then(|e| e.parent().map(PathBuf::from));
-    let mywc = path_folders(|folder| {
-        let mywc = folder.join("mywc.exe");
-        mywc.is_file() || win::is_alias(&mywc)
-    });
+    let mywc = mywc_folders();
     match (&own, mywc.first()) {
         (_, Some(first)) if packaged && win::is_alias(&first.join("mywc.exe")) => {
             report.ok("mywc is on PATH, so it works in every folder.");

@@ -97,6 +97,8 @@ arguments (after `--`) and input through to the program, and explains crashes in
 of printing a bare exit code. `run --debug` and `run --fast` choose how the program is
 built, and `run --time` shows its time and memory.
 
+`mywc gdb main.exe` starts the toolchain's gdb. Build with `-g` first.
+
 `mywc notices` writes `THIRD-PARTY-NOTICES.txt`, the license notices to put next to a
 program that you share (see [License](#license)).
 
@@ -107,13 +109,33 @@ Control, Microsoft Defender and Dev Drive) and explains what it finds.
 If you build a server, Windows Firewall asks about it when it starts for the first time.
 Cancel is fine when only your own PC connects to it. `mywc` never changes the firewall.
 
+`mywc gdb`, `mywc init vscode` and `mywc notices` are new and come with the next version.
+
+### VS Code
+
+Run this once in the folder of your project:
+
+```powershell
+mywc init vscode
+```
+
+Open the folder in VS Code and install Microsoft's C/C++ extension, which VS Code offers
+then. With a `.c` or `.cpp` file open:
+
+- **Ctrl+Shift+B** builds it.
+- **F5** builds and debugs it with gdb. The program runs in VS Code's terminal.
+- **Terminal > Run Task > mywc: run** builds and runs it in the terminal.
+
+The settings are in `.vscode`, and you can change them as you like. They name only the
+command `mywc` and no folder of your PC, so they stay right after an update and work for
+everybody who gets your project. `mywc` never overwrites settings that are there already.
+
 ## Planned features
 
 - Install with winget, a signed `setup.exe` or a portable zip, without admin rights.
 - Programs link the runtime statically, so they run on other PCs without extra DLLs.
 - UTF-8 throughout: console output, and file names and paths with any letters.
 - A 256 MB stack in every build.
-- `mywc init vscode` sets up building, running and gdb debugging in VS Code.
 - Always the latest stable GCC, updated with `mywc update`.
 - Works in PowerShell, Windows Terminal, cmd, Git Bash and VS Code.
 
@@ -181,7 +203,8 @@ crates/mywc/         the front-end: mywc and mywcpp
 resources/           files that mywc links into programs: UTF-8 manifest, start-up code
 packaging/           puts mywc and the toolchain together into the zip, and in msix/ into a
                      Microsoft Store package (a trial)
-tests/               tests of the finished folder, with sample programs
+tests/               tests of the finished folder, with sample programs; in vscode/ a test
+                     that runs inside VS Code
 toolchain/           the GCC toolchain build: scripts, pinned sources, patches, tests
 .github/workflows/   CI: mywc (on every change and after a toolchain build), and by hand
                      the two toolchain builds and the release

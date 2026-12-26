@@ -31,6 +31,10 @@ on:
         description: Make and test the Microsoft Store package too
         type: boolean
         default: false
+      vscode:
+        description: Test with VS Code and its C/C++ extension too
+        type: boolean
+        default: false
   workflow_call: # by the release workflow
     inputs:
       release:
@@ -112,12 +116,39 @@ jobs:
           retention-days: 14
           if-no-files-found: warn
 
+  # Only when started by hand with the checkbox: it downloads VS Code and the extension, and
+  # a problem there shouldn't stop other work.
+  vscode:
+    if: inputs.vscode
+    needs: build
+    runs-on: windows-2025
+    timeout-minutes: 25
+    steps:
+      - name: Keep line endings as committed
+        run: git config --global core.autocrlf false
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: My_W_Compilers-preview
+          path: ${{ runner.temp }}/zip
+
+      - name: Test with VS Code
+        run: |
+          New-Item -ItemType Directory "$env:RUNNER_TEMP\my programs" | Out-Null
+          tar -xf (Get-Item "$env:RUNNER_TEMP\zip\*.zip").FullName -C "$env:RUNNER_TEMP\my programs"
+          $install = "$env:RUNNER_TEMP\my programs\My_W_Compilers"
+          ./tests/test-vscode.ps1 -Commands "$install\bin" -Toolchain "$install\toolchain" -Work "$env:RUNNER_TEMP\vscode"
+
   # A trial, only when started by hand with the checkbox: packaging/msix/make-msix.ps1.
   store-package:
     if: inputs.store_package
     needs: build
     runs-on: windows-2025
-    timeout-minutes: 30
+    timeout-minutes: 45
     steps:
       - name: Keep line endings as committed
         run: git config --global core.autocrlf false
@@ -139,7 +170,11 @@ jobs:
 
       - name: Install and test the package
         shell: powershell
-        run: ./tests/test-msix.ps1 -Package (Get-Item "$env:RUNNER_TEMP\out\*.msix").FullName -Work "$env:RUNNER_TEMP\test-work"
+        env:
+          WITH_VSCODE: ${{ inputs.vscode }}
+        run: >-
+          ./tests/test-msix.ps1 -Package (Get-Item "$env:RUNNER_TEMP\out\*.msix").FullName
+          -Work "$env:RUNNER_TEMP\test-work" -VSCode:($env:WITH_VSCODE -eq 'true')
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: success() || failure()

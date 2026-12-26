@@ -4,6 +4,7 @@ mod args;
 mod cache;
 mod doctor;
 mod explain;
+mod init;
 mod notices;
 mod pe;
 mod run;
@@ -24,6 +25,8 @@ Build and run C and C++ programs with GCC.
   mywc run main.c               build and run in one step
   mywc run main.c -- one two    the same, with arguments for the program
   mywcpp main.cpp -o main       the same commands for C++
+  mywc gdb main.exe             find bugs with gdb; build with -g first
+  mywc init vscode              set up this folder for VS Code
   mywc doctor                   check the setup and explain problems
   mywc cache clean              delete the programs that run has kept
   mywc notices                  write the license notices to share with a program
@@ -77,6 +80,11 @@ fn dispatch(command: Language, mut args: Vec<OsString>) -> Result<i32> {
             Ok(0)
         }
         Some("run") => run::run(command, args.split_off(1)),
+        Some("gdb") => Toolchain::find()?.debug(&args[1..]),
+        // VS Code starts its debugger with this option (vscode/launch.json). gcc has none
+        // of that name.
+        Some(option) if option.starts_with("--interpreter=") => Toolchain::find()?.debug(&args),
+        Some("init") => init::init(&args[1..]),
         Some("doctor") => Ok(doctor::doctor()),
         Some("cache") => clean_cache(&args[1..]),
         Some("notices") => notices::notices(args.len() - 1),

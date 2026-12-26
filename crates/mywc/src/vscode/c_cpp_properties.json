@@ -1,0 +1,12 @@
+// Made by "mywc init vscode". Change it as you like.
+{
+  "configurations": [
+    {
+      "name": "mywc",
+      "compilerPath": "mywc.exe",
+      "intelliSenseMode": "windows-gcc-x64",
+      "includePath": ["${workspaceFolder}/**"]
+    }
+  ],
+  "version": 4
+}

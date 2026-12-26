@@ -1,0 +1,25 @@
+// Made by "mywc init vscode". Change it as you like.
+{
+  "version": "0.2.0",
+  "configurations": [
+    {
+      "name": "mywc: debug",
+      "type": "cppdbg",
+      "request": "launch",
+      "preLaunchTask": "mywc: build",
+      "program": "${fileDirname}\\${fileBasenameNoExtension}.exe",
+      "args": [],
+      "cwd": "${fileDirname}",
+      "MIMode": "gdb",
+      // mywc starts the gdb of its own toolchain.
+      "miDebuggerPath": "mywc.exe",
+      "setupCommands": [
+        {
+          "description": "Show std::string, std::vector and other types readably",
+          "text": "-enable-pretty-printing",
+          "ignoreFailures": true
+        }
+      ]
+    }
+  ]
+}

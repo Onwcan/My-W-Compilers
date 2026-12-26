@@ -1,0 +1,6 @@
+{
+  "name": "mywc-test",
+  "publisher": "mywc",
+  "version": "0.0.1",
+  "engines": { "vscode": "^1.82.0" }
+}
