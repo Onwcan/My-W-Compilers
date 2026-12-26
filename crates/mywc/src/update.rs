@@ -7,7 +7,7 @@ use std::fs;
 use std::io::IsTerminal;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 use crate::args::Result;
 use crate::json::Json;
@@ -125,6 +125,19 @@ fn ask(answer: &Path, more: &[&str]) -> (PathBuf, Vec<OsString>) {
     curl("https://api.github.com", &path, answer, &more)
 }
 
+/// Notes that mywc asks now. Only then it may ask. The time is set separately, because
+/// Windows keeps the old time of an empty file when it is written empty again.
+fn note_question(asked: &Path) -> bool {
+    fs::File::create(asked).and_then(|file| file.set_modified(SystemTime::now())).is_ok()
+}
+
+/// Whether the last question is less than a day old. A time in the future, from a wrong
+/// clock, counts as long ago.
+fn asked_today(asked: &Path) -> bool {
+    let time = fs::metadata(asked).and_then(|m| m.modified());
+    time.is_ok_and(|time| time.elapsed().is_ok_and(|age| age < DAY))
+}
+
 /// After a command of the user: says that a new version is out, or asks GitHub, at most
 /// once a day. Asking happens in the background, so the answer is for a later command.
 pub fn notice() {
@@ -141,7 +154,7 @@ pub fn notice() {
     if !asked.exists() {
         // The first question waits for a day, so that there is time to say no.
         let _ = fs::create_dir_all(&folder);
-        if fs::write(&asked, "").is_ok() {
+        if note_question(&asked) {
             eprintln!(
                 "\nmywc: Once a day, mywc asks GitHub whether there is a new version, and only \
                  tells you.\nIt sends nothing about you or your programs. To turn this off: mywc \
@@ -161,10 +174,7 @@ pub fn notice() {
         }
         return;
     }
-    // A time in the future, from a wrong clock, counts as long ago.
-    let age = fs::metadata(&asked).and_then(|m| m.modified()).map(|time| time.elapsed());
-    let recent = matches!(age, Ok(Ok(age)) if age < DAY);
-    if !recent && fs::write(&asked, "").is_ok() {
+    if !asked_today(&asked) && note_question(&asked) {
         let _ = fs::remove_dir_all(folder.join(DOWNLOADS));
         let (curl, args) = ask(&answer, &["-s"]);
         let _ = win::start_apart(&curl, &args);
@@ -306,6 +316,21 @@ mod tests {
             assert_eq!(v(bad), None, "{bad}");
         }
         assert_eq!(Version::own().to_string(), env!("CARGO_PKG_VERSION"));
+    }
+
+    #[test]
+    fn asks_once_a_day() {
+        let file = std::env::temp_dir().join(format!("mywc-asked-{}", std::process::id()));
+        assert!(!asked_today(&file) && note_question(&file) && asked_today(&file));
+        let set = |time| {
+            fs::File::options().write(true).open(&file).unwrap().set_modified(time).unwrap();
+        };
+        for wrong in [SystemTime::now() - 2 * DAY, SystemTime::now() + 2 * DAY] {
+            set(wrong);
+            assert!(!asked_today(&file));
+            assert!(note_question(&file) && asked_today(&file));
+        }
+        fs::remove_file(&file).unwrap();
     }
 
     fn release(tag: &str, more: &str) -> String {

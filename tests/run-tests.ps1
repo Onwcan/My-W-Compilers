@@ -422,13 +422,14 @@ if ($PackageFamily) {
         Add-Result 'new version: sends only what PRIVACY.md says' ($sent -ceq 'GET /repos/Onwcan/My-W-Compilers/releases?per_page=20 HTTP/1.1|Host: SERVER|User-Agent: mywc|Accept: */*') $sent
         $r = & $run
         $again = & $run
-        Add-Result 'new version: told once' ($r.Err.Contains('version 99.0.0 is out') -and -not $again.Err.Contains('99.0.0') -and (Get-RequestCount) -eq 1) "$(Format-Run $r) / $(Format-Run $again)"
+        Start-Sleep -Milliseconds 500 # a second question would come in the background
+        Add-Result 'new version: told once' ($r.Err.Contains('version 99.0.0 is out') -and -not $again.Err.Contains('99.0.0') -and (Get-RequestCount) -eq 1) "$(Get-RequestCount) asked; $(Format-Run $r) / $(Format-Run $again)"
         $off = Invoke-Proc $mywc @('update', 'off')
         Set-LongAgo
         $null = & $run
         Start-Sleep -Milliseconds 500
         $on = Invoke-Proc $mywc @('update', 'on')
-        Add-Result 'update off and on' ($off.Exit -eq 0 -and $on.Exit -eq 0 -and (Get-RequestCount) -eq 1 -and -not (Test-Path "$state\update-check-off")) "$(Format-Run $off) / $(Format-Run $on)"
+        Add-Result 'update off and on' ($off.Exit -eq 0 -and $on.Exit -eq 0 -and (Get-RequestCount) -eq 1 -and -not (Test-Path "$state\update-check-off")) "$(Get-RequestCount) asked; $(Format-Run $off) / $(Format-Run $on)"
         Test-Run 'update: the zip shows the address' (Invoke-Proc $mywc @('update')) 0 @('comes from the zip', 'https://github.com/Onwcan/My-W-Compilers/releases/tag/v99.0.0')
         Set-Release 'v0.0.1'
         Test-Run 'update: nothing newer' (Invoke-Proc $mywc @('update')) 0 @('is the newest version')
