@@ -48,9 +48,8 @@ pub fn root() -> Result<PathBuf> {
         .ok_or_else(|| "the variable LOCALAPPDATA isn't set; Windows normally sets it".into())
 }
 
-/// Windows redirects what a package writes to `%LOCALAPPDATA%`, and the programs that it
-/// starts wouldn't find their own files. The package's own folder is always real, and
-/// Windows deletes it together with the package.
+/// Windows deletes the own folder of a package together with the package, so nothing stays
+/// behind.
 fn root_in(local: PathBuf, package: Option<String>) -> PathBuf {
     let base = match package {
         Some(name) => local.join("Packages").join(name).join("LocalCache"),

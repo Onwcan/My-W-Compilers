@@ -48,6 +48,18 @@ else { "1.0.$(100 * $version.Minor + $version.Build).0" }
 $manifest = Get-Content "$PSScriptRoot\AppxManifest.xml" -Raw
 $values = @{ NAME = $Name; PUBLISHER = $Publisher; PUBLISHER_NAME = $PublisherName; VERSION = $packageVersion }
 foreach ($key in $values.Keys) { $manifest = $manifest.Replace("@$key@", [Security.SecurityElement]::Escape($values[$key])) }
+$number = 0
+$tools = foreach ($exe in Get-ChildItem "$Folder\toolchain\bin\*.exe") {
+    $number++
+    @"
+    <Application Id="tool$number" Executable="toolchain\bin\$($exe.Name)" EntryPoint="Windows.FullTrustApplication">
+      <uap:VisualElements DisplayName="My_W_Compilers: $($exe.BaseName)" Description="$($exe.BaseName) of My_W_Compilers" AppListEntry="none"
+        BackgroundColor="transparent" Square150x150Logo="msix\icon-150.png" Square44x44Logo="msix\icon-44.png" />
+    </Application>
+
+"@
+}
+$manifest = $manifest.Replace('  </Applications>', "$(-join $tools)  </Applications>")
 [IO.File]::WriteAllText("$Out\AppxManifest.xml", $manifest)
 
 # What goes into the package, and where: "file on this PC" "file in the package"

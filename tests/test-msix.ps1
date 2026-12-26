@@ -76,9 +76,42 @@ try {
         $text = Get-Text { & $alias package.c -o package; & .\package.exe }
         Add-Result 'a finished program is not part of the package' ($text -match 'package: none') $text
 
-        # An editor starts gdb and gcc by their full paths.
-        $text = Get-Text { & "$($app.InstallLocation)\toolchain\bin\gdb.exe" --version }
-        Add-Result 'others can start gdb.exe' ($text -match 'GNU gdb') "exit $LASTEXITCODE $text"
+        # Editors, CMake and others start the tools by their full paths.
+        $tools = "$($app.InstallLocation)\toolchain\bin"
+        $all = @(Get-ChildItem "$tools\*.exe")
+        $refused = @(foreach ($exe in $all) {
+                $start = New-Object Diagnostics.ProcessStartInfo $exe.FullName, '--version'
+                $start.UseShellExecute = $false
+                $start.RedirectStandardInput = $true
+                $start.RedirectStandardOutput = $true
+                $start.RedirectStandardError = $true
+                try {
+                    $p = [Diagnostics.Process]::Start($start)
+                    $p.StandardInput.BaseStream.Close()
+                    $null = $p.StandardOutput.ReadToEndAsync(), $p.StandardError.ReadToEndAsync()
+                    if (-not $p.WaitForExit(20000)) { $p.Kill(); "$($exe.Name): still running after 20 s" }
+                } catch { "$($exe.Name): $($_.Exception.GetBaseException().Message)" }
+            })
+        Add-Result 'others can start every tool' ($all.Count -gt 40 -and $refused.Count -eq 0) "$($all.Count) tools; refused: $($refused -join ', ')"
+        $text = Get-Text { & "$tools\gdb.exe" -nh -batch -ex run .\package.exe }
+        Add-Result 'a program in gdb is not part of the package' ($text -match 'package: none') "exit $LASTEXITCODE $text"
+
+        # make starts cmd for this command, and cmd is not part of the package.
+        [IO.File]::WriteAllText("$Work\Makefile", "made.exe: package.c`n`tgcc -static -o `$@ `$< && echo linked`n")
+        $path = $env:PATH
+        $env:PATH = "$tools;$path"
+        $text = Get-Text { & "$tools\mingw32-make.exe" }
+        $env:PATH = $path
+        Add-Result 'make, cmd and gcc' ($LASTEXITCODE -eq 0 -and $text -match 'linked' -and (Test-Path "$Work\made.exe")) "exit $LASTEXITCODE $text"
+
+        # Everybody must see what the compiler writes below AppData.
+        foreach ($folder in "$local\mywc-msix-test", "$env:APPDATA\mywc-msix-test", "$local\Temp\mywc-msix-test") {
+            New-Item -ItemType Directory -Force $folder | Out-Null
+            $text = Get-Text { & $alias package.c -o "$folder\one"; & "$tools\gcc.exe" package.c -o "$folder\two" }
+            $found = @(Get-ChildItem $folder | ForEach-Object { $_.Name })
+            Add-Result "output in $(Split-Path $folder)" (($found -join ' ') -eq 'one.exe two.exe') "found: $found $text"
+            Remove-Item $folder -Recurse
+        }
 
         $text = Get-Text { & $alias doctor }
         Add-Result 'doctor' ($text -match 'mywc is on PATH' -and $text -match 'GCC \S+ works') $text

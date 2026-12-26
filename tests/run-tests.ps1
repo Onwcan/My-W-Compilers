@@ -52,6 +52,9 @@ foreach ($name in @('CPATH', 'C_INCLUDE_PATH', 'CPLUS_INCLUDE_PATH', 'LIBRARY_PA
     Remove-Item "Env:$name" -ErrorAction SilentlyContinue
 }
 
+# When the console uses UTF-8, Windows PowerShell sends every program a byte order mark first.
+if ([Console]::InputEncoding.GetPreamble()) { [Console]::InputEncoding = New-Object Text.UTF8Encoding $false }
+
 $results = New-Object System.Collections.Generic.List[object]
 
 function Add-Result([string] $Name, [bool] $Pass, [string] $Detail) {
@@ -127,6 +130,7 @@ function Test-Build([string] $Name, [string] $Compiler, [string[]] $Arguments, [
 
 function Get-Imports([string] $File) {
     $r = Invoke-Proc (Join-Path $tools 'objdump.exe') @('-p', $File)
+    if ($r.Exit -ne 0) { return "unknown, because objdump failed: $(Format-Run $r)" }
     [regex]::Matches($r.Out, 'DLL Name:\s*(\S+)') | ForEach-Object { $_.Groups[1].Value.ToLowerInvariant() }
 }
 
@@ -279,7 +283,8 @@ Set-Source 'lib\main.c' "#include <stdio.h>`nint one(void);`nint main(void) { pr
 function Build-Lib {
     $null = Invoke-Proc $mywc @('-c', 'lib/one.c', '-o', 'lib/one.o')
     $null = Invoke-Proc (Join-Path $tools 'ar.exe') @('rcs', 'lib/libone.a', 'lib/one.o')
-    [IO.File]::SetLastWriteTime((Join-Path $Work 'lib\libone.a'), (Get-Date).AddSeconds(-10))
+    Get-Item (Join-Path $Work 'lib\libone.a') -ErrorAction SilentlyContinue |
+        ForEach-Object { $_.LastWriteTime = (Get-Date).AddSeconds(-10) }
 }
 Build-Lib
 Test-Run 'run: own library' (Invoke-Proc $mywc @('run', 'lib/main.c', '-Llib', '-lone')) 0 @('one is 1')
