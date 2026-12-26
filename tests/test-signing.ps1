@@ -128,7 +128,7 @@ try {
     $url = "http://127.0.0.1:$([IO.File]::ReadAllText("$clock\port.txt"))/time"
     Test-Build 'a time stamp' @('hello.c', '-o', 'stamped', "--mywc-timestamp=$url") 'stamped.exe' 'CN=mywc test rsa; time stamp of CN=mywc test time'
     if (Test-Path "$clock\errors.txt") { Write-Host (Get-Content "$clock\errors.txt") }
-    Test-Mywc 'no answer from the server' 1 @('is built, but not signed', '--mywc-no-sign') @('hello.c', '-o', 'unstamped', '--mywc-timestamp=http://127.0.0.1:9/')
+    Test-Mywc 'no answer from the server' 1 @('is built, but not signed', 'the server for time stamps', '--mywc-no-sign') @('hello.c', '-o', 'unstamped', '--mywc-timestamp=http://127.0.0.1:9/')
     Add-Result 'and the program is there, without a signature' ((Test-Path 'unstamped.exe') -and (Get-Signer 'unstamped.exe') -eq 'not signed') (Get-Signer 'unstamped.exe')
 
     # --- Another certificate --------------------------------------------------

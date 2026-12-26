@@ -4,7 +4,7 @@
   and PATH.
 
 .DESCRIPTION
-  Made for CI: it installs My_W_Compilers for the current user, changes the user's PATH, and
+  Made for CI and for a PC that is there only for tests (test-release.ps1): it installs My_W_Compilers for the current user, changes the user's PATH, and
   puts both back at the end. It stops if My_W_Compilers is installed already. Only
   "mywc update" opens a window, which shows its progress. Exits with 1 if a test fails. Works in Windows PowerShell 5.1 and PowerShell 7.
 
@@ -94,7 +94,8 @@ try {
     $own = '%USERPROFILE%\my tools;C:\other\;;C:\last one\'
     $bin = "$Folder\bin"
     $tools = "$Folder\toolchain\bin"
-    foreach ($shell in 'powershell', 'pwsh') {
+    # A clean Windows has no PowerShell 7.
+    foreach ($shell in 'powershell', 'pwsh' | Where-Object { Get-Command $_ -ErrorAction SilentlyContinue }) {
         $run = { & $shell -NoProfile -ExecutionPolicy Bypass -File "$Folder\install.ps1" @args | Out-Null; if ($LASTEXITCODE) { throw "install.ps1 ended with $LASTEXITCODE" } }
         Set-UserPath $own 'ExpandString'
         & $run

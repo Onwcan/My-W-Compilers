@@ -128,17 +128,19 @@ include would be missing:
 
 1. Start a fresh Windows 11 x64, for example a new virtual machine, with its default
    security settings. Install nothing.
-2. Copy the zip of the draft release and this repository's `tests` and `toolchain/test`
-   folders to it.
+2. Copy the zip and the installer of the draft release and this repository's `tests` and
+   `toolchain/test` folders to it.
 3. Run the tests in the PowerShell that comes with Windows:
 
    ```powershell
-   powershell -ExecutionPolicy RemoteSigned -File tests\test-release.ps1 -Zip My_W_Compilers-0.1.0-x64.zip -Out C:\t
+   powershell -ExecutionPolicy RemoteSigned -File tests\test-release.ps1 -Zip My_W_Compilers-0.2.0-x64.zip -Setup My_W_Compilers-0.2.0-x64-setup.exe -Out C:\t
    ```
 
-This runs the toolchain tests with `-CleanPC` and the `mywc` tests, and writes the outcome
-to `C:\t\result.txt`. `-CleanPC` makes the run fail if the PC isn't clean: other compilers,
-MSYS2, Cygwin, a WSL distribution, Python, Git or the Visual C++ runtime.
+This runs the tests of the installer, the toolchain tests with `-CleanPC` and the `mywc` tests,
+and writes the outcome to `C:\t\result.txt`. The installer is installed and uninstalled there
+without its pages, so start it once by hand afterwards and look at them. `-CleanPC` makes the
+run fail if the PC isn't clean: other compilers, MSYS2, Cygwin, a WSL distribution, Python,
+Git or the Visual C++ runtime.
 
 Smart App Control stays as it is. Where it is on, which includes Windows Sandbox on such a
 PC, it blocks unsigned builds, and only a signed release candidate can be tested.

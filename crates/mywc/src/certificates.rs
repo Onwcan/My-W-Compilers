@@ -430,10 +430,21 @@ pub fn sign(certificate: &Certificate, file: &Path, timestamp: Option<&str>) -> 
         if result >= 0 {
             return Ok(());
         }
-        let text = io::Error::from_raw_os_error(result).to_string();
-        let text = text.split(" (os error").next().unwrap_or_default();
-        return Err(format!("Windows says: {text} (0x{:08X})", result as u32));
+        return Err(explain(result));
     }
+}
+
+fn explain(result: i32) -> String {
+    let code = result as u32;
+    // Errors of Windows' network functions, which have no text here.
+    if (0x8007_2EE0..0x8007_3000).contains(&code) {
+        return format!(
+            "the server for time stamps can't be reached, or didn't answer (0x{code:08X})"
+        );
+    }
+    let text = io::Error::from_raw_os_error(result).to_string();
+    let text = text.split(" (os error").next().unwrap_or_default();
+    format!("Windows says: {text} (0x{code:08X})")
 }
 
 #[cfg(test)]
@@ -450,6 +461,17 @@ mod tests {
         assert_eq!(size::<CertStoreInfo>(), 32);
         assert_eq!(size::<SignerCert>(), 24);
         assert_eq!(size::<SignatureInfo>(), 40);
+    }
+
+    #[test]
+    fn explains_errors() {
+        let text = |code: u32| explain(code as i32);
+        assert!(text(0x8007_2EFD).starts_with("the server for time stamps"));
+        let denied = text(0x8007_0005);
+        assert!(
+            denied.starts_with("Windows says: ") && denied.ends_with(" (0x80070005)"),
+            "{denied}"
+        );
     }
 
     #[test]

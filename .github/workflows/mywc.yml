@@ -41,6 +41,10 @@ on:
         description: Makes a release, so an old toolchain is an error, not only a warning
         type: boolean
         default: false
+      vscode:
+        description: Test with VS Code and its C/C++ extension too
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -157,8 +161,8 @@ jobs:
           retention-days: 14
           if-no-files-found: warn
 
-  # Only when started by hand with the checkbox: it downloads VS Code and the extension, and
-  # a problem there shouldn't stop other work.
+  # Only for a release, or when started by hand with the checkbox: it downloads VS Code and the
+  # extension, and a problem there shouldn't stop other work.
   vscode:
     if: inputs.vscode
     needs: build

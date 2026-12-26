@@ -8,9 +8,9 @@ Easy GCC and G++ for Windows 11: one-step install, gcc-like commands, and every
 security feature left on.
 
 > [!NOTE]
-> **Early development.** v0.1 is a first preview for early testers. It is a zip without an
-> installer, and its files aren't signed yet, so it works reliably only on PCs where Smart
-> App Control is already off. See [Try the preview](#try-the-preview).
+> **Early development.** v0.2 is a preview for early testers. Its files aren't signed yet, so
+> it works reliably only on PCs where Smart App Control is already off. See
+> [Try the preview](#try-the-preview).
 
 My_W_Compilers is not a new compiler. It packages a Windows build of GCC
 (MinGW-w64 with the UCRT runtime), built from source in CI, and adds two small
@@ -64,23 +64,25 @@ check this too. If you want to build the toolchain yourself, you can do it on Wi
 
 ## Try the preview
 
-1. Download `My_W_Compilers-<version>-x64.zip` from the
+1. Download `My_W_Compilers-<version>-x64-setup.exe` from the
    [Releases page](https://github.com/Onwcan/My-W-Compilers/releases). To check the
    download, compare the output of this command with `SHA256SUMS.txt` on the same page:
 
    ```powershell
-   Get-FileHash .\My_W_Compilers-*-x64.zip
+   Get-FileHash .\My_W_Compilers-*-x64-setup.exe
    ```
 
-2. Unpack it, for example to `C:\`. That gives you the folder `C:\My_W_Compilers`. Add its
-   `bin` folder to your PATH, for example `C:\My_W_Compilers\bin`. The `README.txt` in the
-   zip explains how.
+2. Start it. It installs for your user only and needs no administrator, and puts `mywc` and
+   `mywcpp` on PATH (and `gcc`, `g++`, `gdb` and `make`, if you want). You can uninstall it in
+   Windows' settings.
 3. Open a new terminal and run `mywc doctor`.
 
-The next version also comes with an installer, `My_W_Compilers-<version>-x64-setup.exe`. It
-installs for your user only and needs no administrator, puts `mywc` and `mywcpp` on PATH
-(and `gcc`, `g++`, `gdb` and `make`, if you want), and can be uninstalled in Windows'
-settings. In the zip, the script `install.ps1` will do the PATH step for you.
+There is also a zip without an installer, `My_W_Compilers-<version>-x64.zip`. Unpack it, for
+example to `C:\`, and run the script `install.ps1` in it, which does the PATH step. The
+`README.txt` in the zip shows the command.
+
+Windows SmartScreen warns about new programs that aren't signed, so it can ask before the
+installer starts. The checksum shows whether your file is the one from our release.
 
 Smart App Control blocks unsigned programs, and nobody can predict which ones. Please don't
 turn it off just to try this preview: it protects the whole PC, and a signed version is
@@ -113,9 +115,6 @@ Control, Microsoft Defender and Dev Drive) and explains what it finds.
 
 If you build a server, Windows Firewall asks about it when it starts for the first time.
 Cancel is fine when only your own PC connects to it. `mywc` never changes the firewall.
-
-`mywc gdb`, `mywc init vscode`, `mywc notices`, `mywc sign` and `mywc update` are new and come
-with the next version.
 
 ### Updates
 
@@ -194,12 +193,13 @@ deals with this openly:
 
 ## Status
 
-v0.1 is the first version for others to try. Next is v1.0, which needs signed files.
+v0.2 is the newest preview. Next is v1.0, which needs signed files.
 
 | Milestone | What it brings |
 |---|---|
 | v0.1 | First preview for early testers: the `mywc` front-end with our own GCC build, unsigned |
-| v1.0 | Every file signed, the installer and the winget package |
+| v0.2 | Second preview: installer, updates, setup for VS Code, signing with your own certificate; still unsigned |
+| v1.0 | Every file signed, and the winget package |
 | v1.1 | `watch`, safety checks (`--check`), project templates, Scoop and Chocolatey |
 
 ## The toolchain
