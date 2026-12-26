@@ -58,6 +58,13 @@ fn root_in(local: PathBuf, package: Option<String>) -> PathBuf {
     base.join("My_W_Compilers").join("cache")
 }
 
+/// Whether this is the first time, for messages that appear only once. An empty file in
+/// `folder` remembers it.
+pub fn first_time(folder: &Path, name: &str) -> bool {
+    let _ = fs::create_dir_all(folder);
+    fs::File::create_new(folder.join(name)).is_ok()
+}
+
 /// Size and time of a file.
 fn state(path: &Path) -> io::Result<(u64, u128)> {
     let meta = fs::metadata(path)?;
@@ -324,6 +331,15 @@ mod tests {
         assert!(root(None).ends_with("local/My_W_Compilers/cache"));
         let packaged = root(Some("My_1a2b"));
         assert!(packaged.ends_with("local/Packages/My_1a2b/LocalCache/My_W_Compilers/cache"));
+    }
+
+    #[test]
+    fn first_time_is_only_once() {
+        let temp = Temp::new("first");
+        let folder = temp.0.join("new folder");
+        assert!(first_time(&folder, "a") && first_time(&folder, "b"));
+        assert!(!first_time(&folder, "a") && !first_time(&folder, "b"));
+        assert!(!first_time(&temp.0.join("new folder").join("a"), "c")); // can't remember it
     }
 
     #[test]

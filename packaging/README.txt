@@ -19,6 +19,7 @@ Use
      mywc main.c -o main        build main.exe
      mywc run main.c            build and run in one step
      mywcpp main.cpp -o main    the same for C++
+     mywc notices               write the license notices to share with a program
      mywc help                  all commands and options
 
 This preview is not signed
@@ -32,11 +33,13 @@ If you share your programs
 --------------------------
 You can share and sell what you build. Every program contains small parts of mingw-w64 (its
 C runtime and thread library), and their licenses ask for their notices to come along. So
-put a copy of NOTICES-for-your-programs.txt from this folder next to the program.
+run "mywc notices" and put the file that it writes, THIRD-PARTY-NOTICES.txt, next to the
+program. It has the same text as NOTICES-for-your-programs.txt in this folder.
 
 Remove
 ------
-Run "mywc cache clean", delete the folder, and take the bin folder out of PATH again.
+Delete this folder and %LOCALAPPDATA%\My_W_Compilers, where "mywc run" keeps programs, and
+take the bin folder out of PATH again.
 
 Licenses
 --------

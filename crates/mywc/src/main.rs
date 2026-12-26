@@ -4,12 +4,14 @@ mod args;
 mod cache;
 mod doctor;
 mod explain;
+mod notices;
 mod pe;
 mod run;
 mod toolchain;
 mod win;
 
 use std::ffi::{OsStr, OsString};
+use std::io::IsTerminal;
 use std::path::PathBuf;
 
 use args::{Language, Own, Result};
@@ -24,6 +26,7 @@ Build and run C and C++ programs with GCC.
   mywcpp main.cpp -o main       the same commands for C++
   mywc doctor                   check the setup and explain problems
   mywc cache clean              delete the programs that run has kept
+  mywc notices                  write the license notices to share with a program
   mywc help                     this text
 
 Options of run, before --:
@@ -66,6 +69,7 @@ fn dispatch(command: Language, mut args: Vec<OsString>) -> Result<i32> {
     match args.first().and_then(|a| a.to_str()) {
         None if args.is_empty() => {
             eprint!("{HELP}");
+            wait_in_own_window();
             Ok(1)
         }
         Some("help") => {
@@ -75,7 +79,20 @@ fn dispatch(command: Language, mut args: Vec<OsString>) -> Result<i32> {
         Some("run") => run::run(command, args.split_off(1)),
         Some("doctor") => Ok(doctor::doctor()),
         Some("cache") => clean_cache(&args[1..]),
+        Some("notices") => notices::notices(args.len() - 1),
         _ => compile(command, args),
+    }
+}
+
+/// After a double click or a click in the Start menu, the window would close at once.
+fn wait_in_own_window() {
+    let (input, messages) = (std::io::stdin(), std::io::stderr());
+    if win::alone_in_console() && input.is_terminal() && messages.is_terminal() {
+        eprint!(
+            "\nmywc works in a terminal: open Windows Terminal or PowerShell, and type the \
+             commands there.\nPress Enter to close this window."
+        );
+        let _ = input.read_line(&mut String::new());
     }
 }
 

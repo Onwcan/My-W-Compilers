@@ -8,10 +8,14 @@ use std::time::{Instant, SystemTime};
 use crate::args::{self, Language, Own, Result};
 use crate::cache::{self, Hash, Program};
 use crate::toolchain::Toolchain;
-use crate::{explain, win};
+use crate::{explain, pe, win};
 
 /// Exit code when Windows refuses to start the program; shells use it the same way.
 const CANT_START: i32 = 126;
+
+/// Files that remember which explanations were shown already.
+const SAC_EXPLAINED: &str = "smart-app-control-explained";
+const FIREWALL_EXPLAINED: &str = "firewall-explained";
 
 /// Variables that change what GCC does.
 pub const GCC_VARIABLES: &[&str] = &[
@@ -329,11 +333,33 @@ pub fn run(command: Language, args: Vec<OsString>) -> Result<i32> {
     }
 
     let toolchain = Toolchain::find()?;
-    let program = program_for(&cache::root()?, &inputs)?;
-    build(&toolchain, &program, command, &request, &seen, &inputs).and_then(|code| match code {
-        0 => start(&program.exe, &request),
-        failed => Ok(failed),
-    })
+    let root = cache::root()?;
+    if win::smart_app_control() == win::SmartAppControl::On
+        && cache::first_time(root.parent().unwrap_or(&root), SAC_EXPLAINED)
+    {
+        eprintln!("mywc: {}\n", explain::SMART_APP_CONTROL_IS_ON);
+    }
+    let program = program_for(&root, &inputs)?;
+    let built = build(&toolchain, &program, command, &request, &seen, &inputs)?;
+    if let Build::Failed(code) = built {
+        return Ok(code);
+    }
+    let code = start(&program.exe, &request)?;
+    if built == Build::New
+        && code != CANT_START
+        && receives_connections(&program.exe)
+        && cache::first_time(&program.dir, FIREWALL_EXPLAINED)
+    {
+        eprintln!("mywc: {}", explain::FIREWALL);
+    }
+    Ok(code)
+}
+
+/// Whether Windows Firewall may ask about a program. It asks once for each path, and a
+/// program keeps its path in the cache.
+fn receives_connections(exe: &Path) -> bool {
+    let file = std::fs::read(exe).unwrap_or_default();
+    pe::imports_function(&file, &["ws2_32.dll", "wsock32.dll"], "bind")
 }
 
 /// The program's place in the cache, which depends only on its source files.
@@ -349,7 +375,15 @@ fn program_for(root: &Path, inputs: &[OsString]) -> Result<Program> {
     Ok(Program::new(root, &id.hex(), &name.to_string_lossy()))
 }
 
-/// Builds the program unless the one in the cache is still right. Returns gcc's exit code.
+#[derive(Debug, PartialEq, Eq, Clone, Copy)]
+enum Build {
+    Cached,
+    New,
+    /// With gcc's exit code.
+    Failed(i32),
+}
+
+/// Builds the program unless the one in the cache is still right.
 fn build(
     toolchain: &Toolchain,
     program: &Program,
@@ -357,7 +391,7 @@ fn build(
     request: &Request,
     seen: &[OsString],
     inputs: &[OsString],
-) -> Result<i32> {
+) -> Result<Build> {
     let language = args::language(command, seen);
     let mut gcc: Vec<OsString> = request.profile.options().iter().map(OsString::from).collect();
     gcc.extend(args::defaults(&request.own, seen, &toolchain.link));
@@ -369,7 +403,7 @@ fn build(
     let key = build_key(toolchain, &toolchain.compiler(language), &gcc, seen);
     if program.is_fresh(&key) {
         program.touch();
-        return Ok(0);
+        return Ok(Build::Cached);
     }
 
     let started = SystemTime::now();
@@ -387,7 +421,7 @@ fn build(
     }
     let result = toolchain.compile(language, &gcc).and_then(|code| {
         if code != 0 {
-            return Ok(code);
+            return Ok(Build::Failed(code));
         }
         let (mut files, absent) = files_named(seen);
         let read = files_read(&folder, inputs, &toolchain.root);
@@ -399,7 +433,7 @@ fn build(
             files.dedup();
             program.record(&key, &files, &absent, started);
         }
-        Ok(0)
+        Ok(Build::New)
     });
     let _ = std::fs::remove_dir_all(&folder);
     if let Some(root) = program.dir.parent() {

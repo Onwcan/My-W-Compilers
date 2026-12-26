@@ -1,58 +1,108 @@
-//! Reads which DLLs a 64-bit exe or DLL needs.
+//! Reads what a 64-bit exe or DLL needs from other DLLs.
 
 /// The names of the DLLs that a program imports. Empty for anything that isn't a 64-bit
 /// Windows program (object files, for example) or that is damaged.
 pub fn imports(file: &[u8]) -> Vec<String> {
-    read_imports(file).unwrap_or_default()
+    let dlls = Image::parse(file).and_then(|image| image.dlls()).unwrap_or_default();
+    dlls.into_iter().map(|(name, _)| name).collect()
 }
 
-fn u16_at(file: &[u8], at: usize) -> Option<usize> {
-    Some(u16::from_le_bytes(file.get(at..at + 2)?.try_into().ok()?).into())
+/// Whether a program imports this function by its name from one of these DLLs.
+pub fn imports_function(file: &[u8], dlls: &[&str], function: &str) -> bool {
+    let Some(image) = Image::parse(file) else { return false };
+    image
+        .dlls()
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|(name, _)| dlls.iter().any(|dll| name.eq_ignore_ascii_case(dll)))
+        .any(|(_, list)| image.functions(list).unwrap_or_default().iter().any(|f| f == function))
 }
 
-fn u32_at(file: &[u8], at: usize) -> Option<usize> {
-    Some(u32::from_le_bytes(file.get(at..at + 4)?.try_into().ok()?) as usize)
+struct Image<'a> {
+    file: &'a [u8],
+    /// Position and number of the section headers.
+    sections: (usize, usize),
+    /// Address of the list of DLLs, or 0.
+    imports: usize,
 }
 
-fn read_imports(file: &[u8]) -> Option<Vec<String>> {
-    if !file.starts_with(b"MZ") {
-        return None;
+impl Image<'_> {
+    fn parse(file: &[u8]) -> Option<Image<'_>> {
+        let mut image = Image { file, sections: (0, 0), imports: 0 };
+        let pe = image.u32_at(0x3C)?;
+        if !file.starts_with(b"MZ") || file.get(pe..pe + 4)? != b"PE\0\0" {
+            return None;
+        }
+        let optional = pe + 24;
+        if image.u16_at(optional)? != 0x20B {
+            return None; // not PE32+
+        }
+        image.sections = (optional + image.u16_at(pe + 20)?, image.u16_at(pe + 6)?);
+        image.imports = image.u32_at(optional + 120)?;
+        Some(image)
     }
-    let pe = u32_at(file, 0x3C)?;
-    if file.get(pe..pe + 4)? != b"PE\0\0" {
-        return None;
+
+    fn u16_at(&self, at: usize) -> Option<usize> {
+        Some(u16::from_le_bytes(self.file.get(at..at + 2)?.try_into().ok()?).into())
     }
-    let sections = u16_at(file, pe + 6)?;
-    let optional = pe + 24;
-    let table = optional + u16_at(file, pe + 20)?;
-    if u16_at(file, optional)? != 0x20B {
-        return None; // not PE32+
+
+    fn u32_at(&self, at: usize) -> Option<usize> {
+        Some(u32::from_le_bytes(self.file.get(at..at + 4)?.try_into().ok()?) as usize)
     }
-    // Turns an address in memory into a position in the file.
-    let position = |address: usize| -> Option<usize> {
-        (0..sections).find_map(|i| {
+
+    /// Turns an address in memory into a position in the file.
+    fn position(&self, address: usize) -> Option<usize> {
+        let (table, count) = self.sections;
+        (0..count).find_map(|i| {
             let section = table + i * 40;
-            let start = u32_at(file, section + 12)?;
-            let size = u32_at(file, section + 16)?;
-            let data = u32_at(file, section + 20)?;
+            let start = self.u32_at(section + 12)?;
+            let size = self.u32_at(section + 16)?;
+            let data = self.u32_at(section + 20)?;
             (start..start + size).contains(&address).then(|| address - start + data)
         })
-    };
-    let directory = u32_at(file, optional + 120)?;
-    if directory == 0 {
-        return Some(Vec::new());
     }
-    let mut names = Vec::new();
-    let mut entry = position(directory)?;
-    loop {
-        let name = u32_at(file, entry + 12)?;
-        if name == 0 {
-            return Some(names);
+
+    fn text(&self, address: usize) -> Option<String> {
+        let rest = self.file.get(self.position(address)?..)?;
+        let length = rest.iter().position(|&b| b == 0)?;
+        Some(String::from_utf8_lossy(&rest[..length]).into_owned())
+    }
+
+    /// The imported DLLs, each with the address of its list of functions.
+    fn dlls(&self) -> Option<Vec<(String, usize)>> {
+        let mut found = Vec::new();
+        if self.imports == 0 {
+            return Some(found);
         }
-        let start = position(name)?;
-        let length = file.get(start..)?.iter().position(|&b| b == 0)?;
-        names.push(String::from_utf8_lossy(&file[start..start + length]).into_owned());
-        entry += 20;
+        let mut entry = self.position(self.imports)?;
+        loop {
+            let name = self.u32_at(entry + 12)?;
+            if name == 0 {
+                return Some(found);
+            }
+            let list = match self.u32_at(entry)? {
+                0 => self.u32_at(entry + 16)?,
+                names => names,
+            };
+            found.push((self.text(name)?, list));
+            entry += 20;
+        }
+    }
+
+    /// The names in one list of functions. Functions without a name are left out.
+    fn functions(&self, list: usize) -> Option<Vec<String>> {
+        let mut found = Vec::new();
+        let mut entry = self.position(list)?;
+        loop {
+            let (name, high) = (self.u32_at(entry)?, self.u32_at(entry + 4)?);
+            if (name, high) == (0, 0) {
+                return Some(found);
+            }
+            if high == 0 {
+                found.push(self.text(name + 2)?); // after a number of two bytes
+            }
+            entry += 8;
+        }
     }
 }
 
@@ -65,6 +115,9 @@ mod tests {
         let own = std::fs::read(std::env::current_exe().unwrap()).unwrap();
         let names = imports(&own);
         assert!(names.iter().any(|n| n.eq_ignore_ascii_case("kernel32.dll")), "{names:?}");
+        assert!(imports_function(&own, &["KERNEL32.dll"], "GetConsoleOutputCP"));
+        assert!(!imports_function(&own, &["KERNEL32.dll"], "NoSuchFunction"));
+        assert!(!imports_function(&own, &["other.dll"], "GetConsoleOutputCP"));
     }
 
     #[test]
@@ -72,6 +125,7 @@ mod tests {
         let own = std::fs::read(std::env::current_exe().unwrap()).unwrap();
         for file in [&b""[..], b"MZ", b"!<arch>\n", &own[..64], &own[..200], &own[..1000]] {
             assert!(imports(file).is_empty());
+            assert!(!imports_function(file, &["kernel32.dll"], "GetConsoleOutputCP"));
         }
     }
 }

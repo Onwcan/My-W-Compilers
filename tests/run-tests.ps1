@@ -167,8 +167,27 @@ $notices = Join-Path $Install 'NOTICES-for-your-programs.txt'
 $missing = @(foreach ($t in 'MinGW-w64 runtime licensing', 'David M. Gay', 'Lockless Inc.') { if (-not (Test-HasText $notices $t)) { $t } })
 if (-not (Test-HasText "$Install\share\licenses\rust-standard-library.html" 'Apache')) { $missing += "Rust's standard library" }
 Add-Result 'license notices' ($missing.Count -eq 0) "missing: $($missing -join ', ')"
+$info = @(foreach ($name in 'mywc', 'mywcpp') {
+        $v = (Get-Item (Join-Path $Install "bin\$name.exe")).VersionInfo
+        "$($v.ProductName) $($v.InternalName) $($v.FileVersion) $($v.ProductVersion) $($v.FileMajorPart).$($v.FileMinorPart).$($v.FileBuildPart)"
+    })
+$r = Invoke-Proc $mywc @('doctor')
+$version = [regex]::Match($r.Out, '^mywc (\S+)').Groups[1].Value
+Add-Result 'version info' ($version -and $info[0] -eq "My_W_Compilers mywc $version $version $version" -and
+    $info[1] -eq "My_W_Compilers mywcpp $version $version $version") ($info -join '; ')
 Test-Run 'help' (Invoke-Proc $mywc @('help')) 0 @('mywc run main.c')
 Test-Run 'gcc options pass through' (Invoke-Proc $mywc @('-dumpmachine')) 0 @('x86_64-w64-mingw32')
+
+# The same start as a double click, but with a hidden window.
+$psi = New-Object System.Diagnostics.ProcessStartInfo $mywc
+$psi.UseShellExecute = $true
+$psi.WindowStyle = 'Hidden'
+$p = [Diagnostics.Process]::Start($psi)
+$waits = -not $p.WaitForExit(3000)
+if ($waits) { $p.Kill() }
+$r = Invoke-Proc $mywc
+Add-Result 'a double click: the window stays open' ($waits -and $r.Exit -eq 1 -and $r.Err.Contains('mywc run main.c') -and
+    -not $r.Err.Contains('Press Enter')) "waits: $waits; in a shell: $(Format-Run $r)"
 
 # --- Building -----------------------------------------------------------------
 Test-Build 'C' $mywc @('hello.c', '-o', 'hello') 'hello.exe' @('hello from C, 1.5 8')
@@ -307,6 +326,12 @@ Test-Run 'run: stack overflow' (Invoke-Proc $mywc @('run', '--debug', '--mywc-st
 # (mywc-utf8.c), this one ends with an access violation on every PC.
 Test-Run 'run: stack overflow, large report' (Invoke-Proc $mywc @('run', '--debug', '--mywc-stack=1M', 'overflow.c')) ([int]0xC00000FD) @() @('stack overflow')
 
+$r = Invoke-Proc $mywc @('run', 'server.c', '-lws2_32')
+Test-Run 'run: a server, with a word about the firewall' $r 0 @('listening') @('Windows Firewall')
+Set-Source 'server.c' ([IO.File]::ReadAllText((Join-Path $Work 'server.c')).Replace('"listening"', '"still listening"'))
+$r = Invoke-Proc $mywc @('run', 'server.c', '-lws2_32')
+Add-Result 'run: that word only once' ($r.Exit -eq 0 -and $r.Out.Contains('still listening') -and -not $r.Err) (Format-Run $r)
+
 Test-Run 'run: missing file' (Invoke-Proc $mywc @('run', 'hello.c', 'word')) 1 @() @('there is no file word', '--')
 Test-Run 'run: -o is refused' (Invoke-Proc $mywc @('run', 'hello.c', '-o', 'x')) 1 @() @('takes no -o')
 Set-Source 'broken.c' 'int main(void) { return 0; }'
@@ -328,6 +353,14 @@ Start-Sleep -Milliseconds 500
 $left = @(Get-Process | Where-Object { $_.Path -and $_.Path.StartsWith($cache, 'OrdinalIgnoreCase') })
 Add-Result 'run: stopping mywc stops the program' ($line -eq 'version 1' -and $left.Count -eq 0) "still running: $($left.Count)"
 
+# --- License notices ----------------------------------------------------------
+$file = Join-Path $Work 'THIRD-PARTY-NOTICES.txt'
+Test-Run 'notices' (Invoke-Proc $mywc @('notices')) 0 @('THIRD-PARTY-NOTICES.txt')
+Add-Result 'notices: the right text' ((Test-Path $file) -and (Get-FileHash $file).Hash -eq (Get-FileHash $notices).Hash) $file
+[IO.File]::WriteAllText($file, 'my own text')
+Test-Run 'notices: other text stays' (Invoke-Proc $mywc @('notices')) 1 @() @("doesn't overwrite")
+Add-Result 'notices: and is unchanged' ([IO.File]::ReadAllText($file) -eq 'my own text') $file
+
 # --- Shells, doctor and the cache ---------------------------------------------
 Push-Location $Work
 try {
@@ -343,7 +376,7 @@ try {
 
 $r = Invoke-Proc $mywc @('doctor')
 Add-Result 'doctor' ($r.Exit -in 0, 1 -and $r.Out -match 'GCC \d+\.\d+\.\d+ works' -and $r.Out.Contains('mywc is on PATH') -and
-    $r.Out.Contains('Smart App Control')) (Format-Run $r)
+    $r.Out.Contains('Smart App Control') -and $r.Out.Contains('Windows Firewall')) (Format-Run $r)
 $env:CPATH = 'C:\old compiler\include'
 Test-Run 'doctor finds a leftover variable' (Invoke-Proc $mywc @('doctor')) 1 @('CPATH', 'old compiler')
 Remove-Item Env:CPATH

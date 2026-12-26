@@ -97,9 +97,15 @@ arguments (after `--`) and input through to the program, and explains crashes in
 of printing a bare exit code. `run --debug` and `run --fast` choose how the program is
 built, and `run --time` shows its time and memory.
 
+`mywc notices` writes `THIRD-PARTY-NOTICES.txt`, the license notices to put next to a
+program that you share (see [License](#license)).
+
 Options that exist only in My_W_Compilers start with `--mywc-`, so they never clash with
-gcc's. `mywc help` lists them, and `mywc doctor` checks your setup: PATH, other GCCs and
-Smart App Control.
+gcc's. `mywc help` lists them. `mywc doctor` checks your setup (PATH, other GCCs, Smart App
+Control, Microsoft Defender and Dev Drive) and explains what it finds.
+
+If you build a server, Windows Firewall asks about it when it starts for the first time.
+Cancel is fine when only your own PC connects to it. `mywc` never changes the firewall.
 
 ## Planned features
 
@@ -206,5 +212,5 @@ permissive licenses for the mingw-w64 headers and runtime. Their texts ship in t
 toolchain's `share/licenses` folder. Programs you compile are not bound by the GPL,
 thanks to the GCC Runtime Library Exception. They do contain small parts of mingw-w64 (its C
 runtime and its thread library, winpthreads), whose permissive licenses ask for their
-notices to come along. If you share a program, put `NOTICES-for-your-programs.txt` from the
-My_W_Compilers folder next to it.
+notices to come along. If you share a program, run `mywc notices` and put the file that it
+writes, `THIRD-PARTY-NOTICES.txt`, next to the program.

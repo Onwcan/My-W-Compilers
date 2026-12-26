@@ -2,7 +2,7 @@
 
 use std::ffi::{c_void, OsStr};
 use std::os::windows::ffi::OsStrExt;
-use std::os::windows::fs::MetadataExt;
+use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
 use std::os::windows::io::AsRawHandle;
 use std::path::Path;
 use std::process::Child;
@@ -17,6 +17,10 @@ const HKEY_LOCAL_MACHINE: usize = 0x8000_0002;
 const RRF_RT_REG_DWORD: u32 = 0x10;
 const CP_UTF8: u32 = 65001;
 const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
+const FILE_FLAG_BACKUP_SEMANTICS: u32 = 0x0200_0000; // needed to open a folder
+const FSCTL_QUERY_PERSISTENT_VOLUME_STATE: u32 = 0x9_023C;
+const DEV_VOLUME: u32 = 0x2000;
+const TRUSTED_VOLUME: u32 = 0x4000;
 const JOB_EXTENDED_LIMITS: i32 = 9;
 const JOB_SILENT_BREAKAWAY_OK: u32 = 0x1000;
 const JOB_KILL_ON_CLOSE: u32 = 0x2000;
@@ -44,8 +48,29 @@ struct JobLimits {
     memory: [usize; 4],
 }
 
+/// `FILE_FS_PERSISTENT_VOLUME_INFORMATION`
+#[repr(C)]
+#[derive(Default)]
+struct VolumeState {
+    flags: u32,
+    mask: u32,
+    version: u32,
+    reserved: u32,
+}
+
 #[link(name = "kernel32")]
 extern "system" {
+    fn GetConsoleProcessList(list: *mut u32, len: u32) -> u32;
+    fn DeviceIoControl(
+        device: *mut c_void,
+        code: u32,
+        input: *const VolumeState,
+        input_size: u32,
+        output: *mut VolumeState,
+        output_size: u32,
+        returned: *mut u32,
+        overlapped: *mut c_void,
+    ) -> i32;
     fn SetErrorMode(mode: u32) -> u32;
     fn GetErrorMode() -> u32;
     fn SetConsoleCtrlHandler(handler: extern "system" fn(u32) -> i32, add: i32) -> i32;
@@ -113,6 +138,14 @@ pub fn leave_ctrl_c_to_program() {
 pub fn console_code_page() -> u32 {
     // SAFETY: no arguments, no side effects.
     unsafe { GetConsoleOutputCP() }
+}
+
+/// Whether nobody else uses this console, so that its window closes together with mywc. A
+/// shell that starts mywc is always there too.
+pub fn alone_in_console() -> bool {
+    let mut list = [0u32; 2];
+    // SAFETY: `list` has room for the 2 numbers that the call names.
+    unsafe { GetConsoleProcessList(list.as_mut_ptr(), 2) == 1 }
 }
 
 /// The console shows UTF-8 text as long as this value lives. GCC prints UTF-8 (file names
@@ -203,10 +236,9 @@ pub enum SmartAppControl {
     Unknown,
 }
 
-/// Reads whether Smart App Control is on. Needs no admin rights and changes nothing.
-pub fn smart_app_control() -> SmartAppControl {
-    let subkey = wide(r"SYSTEM\CurrentControlSet\Control\CI\Policy");
-    let value = wide("VerifiedAndReputablePolicyState");
+/// A number below `HKEY_LOCAL_MACHINE`. Needs no admin rights and changes nothing.
+fn registry_number(subkey: &str, value: &str) -> Option<u32> {
+    let (subkey, value) = (wide(subkey), wide(value));
     let mut data = 0u32;
     let mut len = 4u32;
     // SAFETY: the strings end with a zero, and `data` has the 4 bytes that `len` says.
@@ -221,11 +253,64 @@ pub fn smart_app_control() -> SmartAppControl {
             &mut len,
         )
     };
-    match (status, data) {
-        (0, 0) => SmartAppControl::Off,
-        (0, 1) => SmartAppControl::On,
-        (0, 2) => SmartAppControl::Evaluation,
+    (status == 0).then_some(data)
+}
+
+pub fn smart_app_control() -> SmartAppControl {
+    let policy = r"SYSTEM\CurrentControlSet\Control\CI\Policy";
+    match registry_number(policy, "VerifiedAndReputablePolicyState") {
+        Some(0) => SmartAppControl::Off,
+        Some(1) => SmartAppControl::On,
+        Some(2) => SmartAppControl::Evaluation,
         _ => SmartAppControl::Unknown,
+    }
+}
+
+/// Whether Microsoft Defender checks files as they are written. False if that isn't certain.
+pub fn defender_checks_files() -> bool {
+    let defender = r"SOFTWARE\Microsoft\Windows Defender";
+    let live = r"SOFTWARE\Microsoft\Windows Defender\Real-Time Protection";
+    registry_number(defender, "IsServiceRunning") == Some(1)
+        && registry_number(defender, "DisableAntiVirus") != Some(1)
+        && registry_number(live, "DisableRealtimeMonitoring") != Some(1)
+}
+
+#[derive(Debug, PartialEq, Eq, Clone, Copy)]
+pub enum DevDrive {
+    No,
+    Trusted,
+    Untrusted,
+}
+
+/// Whether a folder is on a Dev Drive. Other drives don't know the question and refuse it.
+pub fn dev_drive(folder: &Path) -> DevDrive {
+    let handle = std::fs::OpenOptions::new()
+        .access_mode(0)
+        .custom_flags(FILE_FLAG_BACKUP_SEMANTICS)
+        .open(folder);
+    let Ok(handle) = handle else { return DevDrive::No };
+    let question =
+        VolumeState { mask: DEV_VOLUME | TRUSTED_VOLUME, version: 1, ..VolumeState::default() };
+    let mut answer = VolumeState::default();
+    let size = std::mem::size_of::<VolumeState>() as u32;
+    let mut returned = 0;
+    // SAFETY: `handle` stays open, and both structures have the size that the call names.
+    let ok = unsafe {
+        DeviceIoControl(
+            handle.as_raw_handle(),
+            FSCTL_QUERY_PERSISTENT_VOLUME_STATE,
+            &question,
+            size,
+            &mut answer,
+            size,
+            &mut returned,
+            std::ptr::null_mut(),
+        )
+    };
+    match (ok != 0, answer.flags & DEV_VOLUME != 0, answer.flags & TRUSTED_VOLUME != 0) {
+        (true, true, true) => DevDrive::Trusted,
+        (true, true, false) => DevDrive::Untrusted,
+        _ => DevDrive::No,
     }
 }
 
@@ -237,5 +322,6 @@ mod tests {
     fn structures_have_the_size_that_windows_expects() {
         assert_eq!(std::mem::size_of::<JobLimits>(), 144);
         assert_eq!(std::mem::size_of::<ProcessMemoryCounters>(), 72);
+        assert_eq!(std::mem::size_of::<VolumeState>(), 16);
     }
 }

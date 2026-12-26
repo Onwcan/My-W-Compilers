@@ -51,6 +51,18 @@ Your choices:
     up-to-date Windows 11 you can turn it on again later. Microsoft's explanation:
     https://support.microsoft.com/kb/5008908";
 
+/// Shown once, at the first `run` on a PC where Smart App Control is on.
+pub const SMART_APP_CONTROL_IS_ON: &str = "\
+Smart App Control is turned on. It checks every new program that has no trusted signature,
+so Windows may block programs that you build, and nobody can predict which ones.
+That is not a bug in your code. \"mywc doctor\" explains it again; this message appears
+only once.";
+
+/// Shown once for each program that can receive network connections.
+pub const FIREWALL: &str = "\
+if Windows Firewall asked about this program: Cancel is fine when only this PC connects to
+it. \"mywc doctor\" explains more.";
+
 /// Shown when Smart App Control refuses to start a part of My_W_Compilers.
 pub const TOOL_BLOCKED: &str = "\
 Windows Smart App Control blocked a part of My_W_Compilers. This preview isn't signed yet,

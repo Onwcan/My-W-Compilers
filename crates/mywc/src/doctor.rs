@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use crate::toolchain::Toolchain;
-use crate::win::{self, SmartAppControl};
+use crate::win::{self, DevDrive, SmartAppControl};
 use crate::{cache, run};
 
 /// Prints the results and counts the problems.
@@ -63,6 +63,8 @@ pub fn doctor() -> i32 {
     check_path(&mut report, toolchain.as_ref());
     check_variables(&mut report);
     check_console(&report);
+    check_drive(&report);
+    explain_firewall(&report);
     if let Ok(root) = cache::root() {
         let (programs, bytes) = cache::size(&root);
         report.note(&format!(
@@ -198,4 +200,33 @@ fn check_console(report: &Report) {
              [Console]::OutputEncoding = [Text.Encoding]::UTF8",
         );
     }
+}
+
+/// Microsoft Defender reads every new file, and a build writes many of them.
+fn check_drive(report: &Report) {
+    match win::dev_drive(Path::new(".")) {
+        DevDrive::Trusted => {
+            report.ok("This folder is on a Dev Drive, where Microsoft Defender slows builds less.");
+        }
+        DevDrive::Untrusted => report.note(
+            "This folder is on a Dev Drive that Windows doesn't trust, so Microsoft Defender\n     \
+             checks files there as on every other drive.",
+        ),
+        DevDrive::No if win::defender_checks_files() => report.note(
+            "Microsoft Defender checks every new file. That protects this PC, so leave it on, but\n     \
+             it slows builds. For projects on a Dev Drive, it checks in the background. To make\n     \
+             one: Settings > System > Storage > Advanced storage settings > Disks & volumes.\n     \
+             It takes at least 50 GB and needs admin rights.",
+        ),
+        DevDrive::No => {}
+    }
+}
+
+fn explain_firewall(report: &Report) {
+    report.note(
+        "Windows Firewall asks when a program waits for network connections for the first time,\n     \
+         for example a server that you build. Cancel is fine when only this PC connects to it.\n     \
+         To change the answer: Windows Security > Firewall & network protection > Allow an app\n     \
+         through firewall. mywc never changes the firewall.",
+    );
 }

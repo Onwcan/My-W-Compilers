@@ -1,0 +1,27 @@
+/* What Windows shows about our programs (Properties > Details). make-zip.ps1 fills in the
+   words between @ signs, once for each program. */
+1 VERSIONINFO
+FILEVERSION @NUMBERS@
+PRODUCTVERSION @NUMBERS@
+FILEOS 0x40004
+FILETYPE 1
+BEGIN
+  BLOCK "StringFileInfo"
+  BEGIN
+    BLOCK "040904B0"
+    BEGIN
+      VALUE "CompanyName", "Onwcan (Onur Can Urhan)"
+      VALUE "FileDescription", "My_W_Compilers: @DESCRIPTION@"
+      VALUE "FileVersion", "@VERSION@"
+      VALUE "InternalName", "@NAME@"
+      VALUE "LegalCopyright", "Copyright 2026 Onwcan (Onur Can Urhan). Apache License 2.0"
+      VALUE "OriginalFilename", "@NAME@.exe"
+      VALUE "ProductName", "My_W_Compilers"
+      VALUE "ProductVersion", "@VERSION@"
+    END
+  END
+  BLOCK "VarFileInfo"
+  BEGIN
+    VALUE "Translation", 0x409, 1200
+  END
+END
