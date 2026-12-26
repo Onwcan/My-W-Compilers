@@ -158,11 +158,13 @@ your command line and starts the GCC of its own toolchain folder, never another 
 PATH. `mywcpp.exe` is the same program under another name.
 
 CI builds and tests every change to it and puts it together with the newest toolchain into
-one zip. To do the same on your PC, you need Rust and an unpacked toolchain:
+one zip. To do the same on your PC, you need Rust, PowerShell 7 and the GitHub CLI, which
+downloads the finished toolchain:
 
 ```powershell
 cargo build --release
-./packaging/make-zip.ps1 -Toolchain C:\t\mingw64 -Mywc target\release\mywc.exe -Out C:\t\out
+./packaging/get-toolchain.ps1 -Out C:\t\toolchain
+./packaging/make-zip.ps1 -Toolchain C:\t\toolchain\mingw64 -Mywc target\release\mywc.exe -Out C:\t\out
 ./tests/run-tests.ps1 -Install C:\t\out\My_W_Compilers -Work C:\t\work
 ```
 
