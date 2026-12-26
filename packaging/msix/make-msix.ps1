@@ -65,7 +65,8 @@ $manifest = $manifest.Replace('  </Applications>', "$(-join $tools)  </Applicati
 # What goes into the package, and where: "file on this PC" "file in the package"
 $lines = @('[Files]', "`"$Out\AppxManifest.xml`" `"AppxManifest.xml`"")
 $lines += Get-ChildItem "$PSScriptRoot\*.png" | ForEach-Object { "`"$($_.FullName)`" `"msix\$($_.Name)`"" }
-$lines += Get-ChildItem $Folder -Recurse -File -Force | ForEach-Object { "`"$($_.FullName)`" `"$($_.FullName.Substring($Folder.Length + 1))`"" }
+# install.ps1 is for the zip: Windows itself makes the commands of a package work.
+$lines += Get-ChildItem $Folder -Recurse -File -Force | Where-Object { $_.FullName -ne "$Folder\install.ps1" } | ForEach-Object { "`"$($_.FullName)`" `"$($_.FullName.Substring($Folder.Length + 1))`"" }
 [IO.File]::WriteAllLines("$Out\files.txt", [string[]] $lines)
 
 $package = "$Out\My_W_Compilers-$version-store.msix"

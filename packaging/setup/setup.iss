@@ -1,0 +1,174 @@
+; The installer. make-setup.ps1 compiles it and passes Version, Folder, FileList and Out.
+; It installs for the current user only, so it needs no administrator. Version 7 of Inno
+; Setup is needed, because older versions make 32-bit installers.
+
+#define Name "My_W_Compilers"
+; Windows and later installers recognize an installed version by this. Never change it.
+#define Id "9E434CEA-F9F4-418B-A370-6D06F7F9900D"
+
+[Setup]
+AppId={{{#Id}}
+AppName={#Name}
+AppVersion={#Version}
+AppPublisher=Onwcan (Onur Can Urhan)
+AppPublisherURL=https://github.com/Onwcan/My-W-Compilers
+AppSupportURL=https://github.com/Onwcan/My-W-Compilers/issues
+AppUpdatesURL=https://github.com/Onwcan/My-W-Compilers/releases
+AppCopyright=Copyright 2026 Onwcan (Onur Can Urhan). Apache License 2.0
+VersionInfoVersion={#Version}
+SetupArchitecture=x64
+MinVersion=10.0.22000
+PrivilegesRequired=lowest
+DefaultDirName={userpf}\{#Name}
+DisableProgramGroupPage=yes
+UninstallDisplayName={#Name}
+SetupMutex={#Name}_Setup
+ChangesEnvironment=yes
+WizardStyle=modern dynamic
+#ifdef Fast
+Compression=lzma2/fast
+#else
+Compression=lzma2/ultra64
+#endif
+SolidCompression=yes
+OutputDir={#Out}
+OutputBaseFilename={#Name}-{#Version}-x64-setup
+
+[Messages]
+FinishedLabelNoIcons=[name] is installed.%n%nTerminals and editors that are open now don't know the new commands yet, so open a new one. Then try:%n%n    mywc run main.c
+
+[Tasks]
+Name: gcc; Description: "Put gcc, g++, gdb and make on PATH too (the whole toolchain)"; GroupDescription: "The commands mywc and mywcpp work in every folder. They need nothing else. Optional:"; Flags: unchecked
+
+[Files]
+; install.ps1 is for the zip: it does what this installer does with PATH.
+Source: "{#Folder}\*"; DestDir: "{app}"; Excludes: "\install.ps1"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "{#FileList}"; DestDir: "{app}\share"; DestName: "installed-files.txt"; Flags: ignoreversion
+
+[Run]
+Filename: "{app}\bin\mywc.exe"; Parameters: "doctor"; Description: "Check the setup now (mywc doctor)"; Flags: postinstall nowait skipifsilent
+
+[UninstallDelete]
+; The programs that "mywc run" keeps.
+Type: filesandordirs; Name: "{localappdata}\{#Name}"
+
+[Code]
+var
+  OldFiles: TStringList;
+
+function SetEnvironmentVariable(Name, Value: string): Boolean;
+external 'SetEnvironmentVariableW@kernel32.dll stdcall';
+
+procedure InitializeWizard;
+var
+  State: Cardinal;
+begin
+  if RegQueryDWordValue(HKEY_LOCAL_MACHINE, 'SYSTEM\CurrentControlSet\Control\CI\Policy', 'VerifiedAndReputablePolicyState', State) and (State = 1) then
+    CreateOutputMsgPage(wpWelcome, 'Smart App Control is on', 'Please read this before you install.',
+      'Smart App Control blocks programs that aren''t signed, and nobody can predict which ones. ' +
+      'This preview isn''t signed yet, and the programs that you build with it aren''t either. ' +
+      'So parts of {#Name} or your own programs may not start on this PC.' + #13#10#13#10 +
+      'Please don''t turn Smart App Control off just to try this preview: it protects the whole PC, ' +
+      'and a signed version is planned.' + #13#10#13#10 +
+      'You can install {#Name} anyway. The command "mywc doctor" explains more.');
+end;
+
+{ Puts a folder in front of the user's PATH, or takes it out. Everything else in there stays
+  exactly as it is, and so does a folder that is there already. }
+procedure SetOnPath(const Folder: string; const Wanted: Boolean);
+var
+  Path, Rest: string;
+  Entries: TArrayOfString;
+  I: Integer;
+  First, Found, Ok: Boolean;
+begin
+  if not RegQueryStringValue(HKEY_CURRENT_USER, 'Environment', 'Path', Path) then begin
+    if RegValueExists(HKEY_CURRENT_USER, 'Environment', 'Path') then begin
+      Log('The PATH of this user has an unknown type, so it stays as it is.');
+      exit;
+    end;
+    Path := '';
+  end;
+  Entries := StringSplit(Path, [';'], stAll);
+  Rest := '';
+  First := True;
+  Found := False;
+  for I := 0 to GetArrayLength(Entries) - 1 do
+    if PathSame(RemoveBackslashUnlessRoot(Entries[I]), Folder) then
+      Found := True
+    else begin
+      if not First then
+        Rest := Rest + ';';
+      Rest := Rest + Entries[I];
+      First := False;
+    end;
+  if Found = Wanted then
+    exit;
+  if not Wanted then
+    Path := Rest
+  else if Path = '' then
+    Path := Folder
+  else
+    Path := Folder + ';' + Path;
+  { This keeps the type of the value, which says whether %NAMES% in it are filled in. }
+  if Path = '' then
+    Ok := RegDeleteValue(HKEY_CURRENT_USER, 'Environment', 'Path')
+  else
+    Ok := RegWriteStringValue(HKEY_CURRENT_USER, 'Environment', 'Path', Path);
+  if not Ok then
+    SuppressibleMsgBox('The PATH of this user couldn''t be changed. Please change it yourself in Windows'' settings: ' +
+      Folder, mbError, MB_OK, IDOK);
+end;
+
+{ Deletes what an older version installed and this one doesn't have. Files that the user added
+  stay. }
+procedure DeleteOldFiles;
+var
+  NewFiles: TStringList;
+  App, Name, Folder: string;
+  I: Integer;
+begin
+  App := ExpandConstant('{app}');
+  NewFiles := TStringList.Create;
+  try
+    NewFiles.Sorted := True;
+    NewFiles.LoadFromFile(App + '\share\installed-files.txt');
+    for I := 0 to OldFiles.Count - 1 do
+      if (OldFiles[I] <> '') and (NewFiles.IndexOf(OldFiles[I]) < 0) then begin
+        Name := App + '\' + OldFiles[I];
+        Log('Deleting a file of the older version: ' + Name);
+        DeleteFile(Name);
+        Folder := ExtractFileDir(Name);
+        while (Length(Folder) > Length(App)) and RemoveDir(Folder) do
+          Folder := ExtractFileDir(Folder);
+      end;
+  finally
+    NewFiles.Free;
+  end;
+end;
+
+procedure CurStepChanged(CurStep: TSetupStep);
+var
+  FileList: string;
+begin
+  if CurStep = ssInstall then begin
+    OldFiles := TStringList.Create;
+    FileList := ExpandConstant('{app}\share\installed-files.txt');
+    if FileExists(FileList) then
+      OldFiles.LoadFromFile(FileList);
+  end else if CurStep = ssPostInstall then begin
+    DeleteOldFiles;
+    SetOnPath(ExpandConstant('{app}\toolchain\bin'), WizardIsTaskSelected('gcc'));
+    SetOnPath(ExpandConstant('{app}\bin'), True);
+    { For "mywc doctor" on the last page, which starts with the environment of this program. }
+    SetEnvironmentVariable('PATH', ExpandConstant('{app}\bin;') + GetEnv('PATH'));
+  end;
+end;
+
+procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
+begin
+  if CurUninstallStep = usPostUninstall then begin
+    SetOnPath(ExpandConstant('{app}\toolchain\bin'), False);
+    SetOnPath(ExpandConstant('{app}\bin'), False);
+  end;
+end;

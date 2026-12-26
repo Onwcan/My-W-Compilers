@@ -1,5 +1,5 @@
-# The mywc front-end: checks and unit tests, then the zip with the toolchain in it and
-# its tests. The toolchain is not built here; it comes from the newest successful
+# The mywc front-end: checks and unit tests, then the zip with the toolchain in it, the
+# installer, and the tests of both. The toolchain is not built here; it comes from the newest successful
 # "toolchain (Linux cross build)" run, or from our newest release once GitHub has deleted
 # the run's files (after 14 days): packaging/get-toolchain.ps1. When such a run succeeds,
 # this workflow starts by itself and tests the new toolchain.
@@ -112,6 +112,44 @@ jobs:
         with:
           name: My_W_Compilers-preview
           path: ${{ runner.temp }}/out/*.zip
+          compression-level: 0
+          retention-days: 14
+          if-no-files-found: warn
+
+  # From the zip that was just tested, so the installer has the same files.
+  setup:
+    needs: build
+    runs-on: windows-2025
+    timeout-minutes: 30
+    steps:
+      - name: Keep line endings as committed
+        run: git config --global core.autocrlf false
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: My_W_Compilers-preview
+          path: ${{ runner.temp }}/zip
+
+      - name: Make the installer
+        run: |
+          New-Item -ItemType Directory "$env:RUNNER_TEMP\my programs" | Out-Null
+          tar -xf (Get-Item "$env:RUNNER_TEMP\zip\*.zip").FullName -C "$env:RUNNER_TEMP\my programs"
+          ./packaging/setup/make-setup.ps1 -Folder "$env:RUNNER_TEMP\my programs\My_W_Compilers" -Out "$env:RUNNER_TEMP\out"
+
+      - name: Test the installer and install.ps1
+        run: >-
+          ./tests/test-setup.ps1 -Setup (Get-Item "$env:RUNNER_TEMP\out\*-setup.exe").FullName
+          -Folder "$env:RUNNER_TEMP\my programs\My_W_Compilers" -Work "$env:RUNNER_TEMP\test-work"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: success() || failure()
+        with:
+          name: My_W_Compilers-setup
+          path: ${{ runner.temp }}/out/*-setup.exe
           compression-level: 0
           retention-days: 14
           if-no-files-found: warn

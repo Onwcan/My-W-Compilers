@@ -183,6 +183,8 @@ $psi = New-Object System.Diagnostics.ProcessStartInfo $mywc
 $psi.UseShellExecute = $true
 $psi.WindowStyle = 'Hidden'
 $p = [Diagnostics.Process]::Start($psi)
+$psi.Arguments = 'doctor' # as the installer's last page starts it; checked much later
+$doctor = [Diagnostics.Process]::Start($psi)
 $waits = -not $p.WaitForExit(3000)
 if ($waits) { $p.Kill() }
 $r = Invoke-Proc $mywc
@@ -222,7 +224,7 @@ Add-Result 'windres: folders with spaces' ($c.Exit -eq 0 -and (Test-HasText (Joi
 Set-Source 'Makefile' "made.exe: hello.c`n`tgcc -static -o `$@ `$<`n"
 $path = $env:PATH
 $env:PATH = "$tools;$path"
-Test-Build 'plain make' (Join-Path $tools 'mingw32-make.exe') @() 'made.exe' @('hello from C')
+Test-Build 'plain make' (Join-Path $tools 'make.exe') @() 'made.exe' @('hello from C')
 $env:PATH = $path
 
 # gdb's Python, which shows the vector's values, finds its files from gdb's own folder.
@@ -414,6 +416,9 @@ try {
 $r = Invoke-Proc $mywc @('doctor')
 Add-Result 'doctor' ($r.Exit -in 0, 1 -and $r.Out -match 'GCC \d+\.\d+\.\d+ works' -and $r.Out.Contains('mywc is on PATH') -and
     $r.Out.Contains('Smart App Control') -and $r.Out.Contains('Windows Firewall')) (Format-Run $r)
+$waits = -not $doctor.HasExited
+if ($waits) { $doctor.Kill() }
+Add-Result 'doctor in its own window: the window stays open' $waits "waits: $waits"
 $env:CPATH = 'C:\old compiler\include'
 Test-Run 'doctor finds a leftover variable' (Invoke-Proc $mywc @('doctor')) 1 @('CPATH', 'old compiler')
 Remove-Item Env:CPATH

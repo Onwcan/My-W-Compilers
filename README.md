@@ -77,6 +77,11 @@ check this too. If you want to build the toolchain yourself, you can do it on Wi
    zip explains how.
 3. Open a new terminal and run `mywc doctor`.
 
+The next version also comes with an installer, `My_W_Compilers-<version>-x64-setup.exe`. It
+installs for your user only and needs no administrator, puts `mywc` and `mywcpp` on PATH
+(and `gcc`, `g++`, `gdb` and `make`, if you want), and can be uninstalled in Windows'
+settings. In the zip, the script `install.ps1` will do the PATH step for you.
+
 Smart App Control blocks unsigned programs, and nobody can predict which ones. Please don't
 turn it off just to try this preview: it protects the whole PC, and a signed version is
 planned.
@@ -186,7 +191,7 @@ your command line and starts the GCC of its own toolchain folder, never another 
 PATH. `mywcpp.exe` is the same program under another name.
 
 CI builds and tests every change to it and puts it together with the newest toolchain into
-one zip. To do the same on your PC, you need Rust, PowerShell 7 and the GitHub CLI, which
+a zip and an installer. To do the same on your PC, you need Rust, PowerShell 7 and the GitHub CLI, which
 downloads the finished toolchain:
 
 ```powershell
@@ -194,15 +199,19 @@ cargo build --release
 ./packaging/get-toolchain.ps1 -Out C:\t\toolchain
 ./packaging/make-zip.ps1 -Toolchain C:\t\toolchain\mingw64 -Mywc target\release\mywc.exe -Out C:\t\out
 ./tests/run-tests.ps1 -Install C:\t\out\My_W_Compilers -Work C:\t\work
+./packaging/setup/make-setup.ps1 -Folder C:\t\out\My_W_Compilers -Out C:\t\setup
 ```
+
+The last line makes the installer. It downloads Inno Setup, checks it, and unpacks it into
+the output folder.
 
 ## Repository layout
 
 ```
 crates/mywc/         the front-end: mywc and mywcpp
 resources/           files that mywc links into programs: UTF-8 manifest, start-up code
-packaging/           puts mywc and the toolchain together into the zip, and in msix/ into a
-                     Microsoft Store package (a trial)
+packaging/           puts mywc and the toolchain together into the zip; in setup/ the
+                     installer, and in msix/ a Microsoft Store package (a trial)
 tests/               tests of the finished folder, with sample programs; in vscode/ a test
                      that runs inside VS Code
 toolchain/           the GCC toolchain build: scripts, pinned sources, patches, tests
@@ -212,7 +221,8 @@ LICENSE              Apache License 2.0
 ```
 
 Releases are made by the `release` workflow, which is started by hand. It builds and tests
-the zip, adds the source code of everything in it and the checksums, and makes a draft. The
+the zip and the installer, adds the source code of everything in them and the checksums,
+and makes a draft. The
 draft is tested on a clean Windows 11 before it is published
 ([how](toolchain/README.md#testing-a-release-candidate)).
 

@@ -5,12 +5,19 @@ GCC and G++ for Windows 11, with two small commands: mywc for C and mywcpp for C
 
 Start
 -----
-1. Unpack the whole zip, for example to C:\. That gives you the folder C:\My_W_Compilers.
-   Keep the folders in it together: mywc.exe needs the others.
-2. Add the bin folder to PATH: open Start, type "environment variables", choose
-   "Edit environment variables for your account", select Path, Edit, New, and enter
-   the bin folder, for example C:\My_W_Compilers\bin. Open a new terminal afterwards.
-3. Check the setup:
+With the installer (setup.exe), everything is ready. Open a new terminal and try the commands
+below.
+
+With the zip:
+1. Unpack all of it, for example to C:\. That gives you the folder C:\My_W_Compilers. Keep
+   the folders in it together: mywc.exe needs the others.
+2. Make the commands work in every folder. Run this in PowerShell or cmd, with your folder:
+
+     powershell -ExecutionPolicy Bypass -File C:\My_W_Compilers\install.ps1
+
+   It puts the bin folder on your PATH and changes nothing else. At the end of the line, you
+   can add -Gcc to have gcc, g++, gdb and make on PATH too.
+3. Open a new terminal and check the setup:
 
      mywc doctor
 
@@ -40,14 +47,18 @@ program. It has the same text as NOTICES-for-your-programs.txt in this folder.
 
 Remove
 ------
-Delete this folder and %LOCALAPPDATA%\My_W_Compilers, where "mywc run" keeps programs, and
-take the bin folder out of PATH again.
+Installed with setup.exe: open Windows' Settings > Apps > Installed apps, and uninstall
+My_W_Compilers there.
+
+Unpacked from the zip: run install.ps1 as above, with -Remove at the end of the line. Then
+delete this folder and %LOCALAPPDATA%\My_W_Compilers, where "mywc run" keeps programs.
 
 Licenses
 --------
 mywc: Apache License 2.0 (LICENSE). The files in share\link become part of your programs
 and are free of conditions (0BSD). mywc.exe contains parts of Rust's standard library:
 share\licenses. GCC and the other tools keep their own licenses: toolchain\share\licenses.
+The installer is made with Inno Setup (https://jrsoftware.org).
 
 Source code
 -----------

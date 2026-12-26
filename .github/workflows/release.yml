@@ -1,7 +1,7 @@
-# Makes a draft release. Builds and tests the zip like every other change (mywc.yml), adds
-# the source code of everything in it and the checksums, and puts them into a draft that
-# only people with write access to this repository can see. Test the draft's zip on a clean
-# Windows 11 (see toolchain/README.md), then publish the draft on GitHub.
+# Makes a draft release. Builds and tests the zip and the installer like every other change
+# (mywc.yml), adds the source code of everything in them and the checksums, and puts them
+# into a draft that only people with write access to this repository can see. Test the draft
+# on a clean Windows 11 (see toolchain/README.md), then publish it on GitHub.
 #
 # Started by hand (Actions tab, or: gh workflow run release.yml). The version comes from
 # crates/mywc/Cargo.toml, the text from packaging/release-notes.md.
@@ -42,7 +42,9 @@ jobs:
           [[ $GITHUB_REF == "refs/heads/$BRANCH" ]] || stop "Releases are made from $BRANCH only, not from $GITHUB_REF."
           version=$(sed -n 's/^version = "\([^"]*\)".*/\1/p' crates/mywc/Cargo.toml)
           [[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || stop "crates/mywc/Cargo.toml has no usable version: '$version'"
-          grep -qF "My_W_Compilers-$version-x64.zip" packaging/release-notes.md || stop "packaging/release-notes.md isn't about version $version yet."
+          for file in "My_W_Compilers-$version-x64-setup.exe" "My_W_Compilers-$version-x64.zip"; do
+            grep -qF "$file" packaging/release-notes.md || stop "packaging/release-notes.md isn't about version $version yet: $file isn't in it."
+          done
           releases=$(gh api --paginate "repos/$GH_REPO/releases" --jq '.[] | "\(.tag_name) \(.html_url)"')
           old=$(awk -v tag="v$version" '$1 == tag { print $2 }' <<<"$releases")
           [[ -z $old ]] || stop "There is a release or a draft of v$version already: $old. Delete the draft, or give mywc a new version."
@@ -74,13 +76,19 @@ jobs:
           name: My_W_Compilers-preview
           path: ${{ runner.temp }}/release
 
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: My_W_Compilers-setup
+          path: ${{ runner.temp }}/release
+
       - name: Add the source code
         run: bash packaging/make-source-zip.sh --sources "$RUNNER_TEMP/sources" --out "$RUNNER_TEMP/release"
 
       - name: Add the checksums
         working-directory: ${{ runner.temp }}/release
         run: |
-          sha256sum "My_W_Compilers-$VERSION-x64.zip" "My_W_Compilers-$VERSION-source.zip" >SHA256SUMS.txt
+          sha256sum "My_W_Compilers-$VERSION-x64-setup.exe" "My_W_Compilers-$VERSION-x64.zip" \
+            "My_W_Compilers-$VERSION-source.zip" >SHA256SUMS.txt
           cat SHA256SUMS.txt
           ls -l
 
@@ -93,11 +101,12 @@ jobs:
           url=$(gh release create "v$VERSION" --draft --prerelease --target "$GITHUB_SHA" \
             --title "My_W_Compilers $VERSION (preview)" \
             --notes-file "$GITHUB_WORKSPACE/packaging/release-notes.md" \
-            "My_W_Compilers-$VERSION-x64.zip" "My_W_Compilers-$VERSION-source.zip" SHA256SUMS.txt)
+            "My_W_Compilers-$VERSION-x64-setup.exe" "My_W_Compilers-$VERSION-x64.zip" \
+            "My_W_Compilers-$VERSION-source.zip" SHA256SUMS.txt)
           {
             echo "**Draft of v$VERSION:** $url"
             echo
-            echo "It isn't public yet. Test its zip on a clean Windows 11, then publish it."
+            echo "It isn't public yet. Test it on a clean Windows 11, then publish it."
             echo
             echo '```'
             cat SHA256SUMS.txt

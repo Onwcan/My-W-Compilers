@@ -72,7 +72,10 @@ fn dispatch(command: Language, mut args: Vec<OsString>) -> Result<i32> {
     match args.first().and_then(|a| a.to_str()) {
         None if args.is_empty() => {
             eprint!("{HELP}");
-            wait_in_own_window();
+            wait_in_own_window(
+                "mywc works in a terminal: open Windows Terminal or PowerShell, and type the \
+                 commands there.\n",
+            );
             Ok(1)
         }
         Some("help") => {
@@ -87,21 +90,23 @@ fn dispatch(command: Language, mut args: Vec<OsString>) -> Result<i32> {
             Toolchain::find()?.debug(&args, true)
         }
         Some("init") => init::init(&args[1..]),
-        Some("doctor") => Ok(doctor::doctor()),
+        Some("doctor") => {
+            let code = doctor::doctor();
+            wait_in_own_window("");
+            Ok(code)
+        }
         Some("cache") => clean_cache(&args[1..]),
         Some("notices") => notices::notices(args.len() - 1),
         _ => compile(command, args),
     }
 }
 
-/// After a double click or a click in the Start menu, the window would close at once.
-fn wait_in_own_window() {
+/// After a double click, a click in the Start menu or a start by the installer, the window
+/// would close at once.
+fn wait_in_own_window(hint: &str) {
     let (input, messages) = (std::io::stdin(), std::io::stderr());
     if win::alone_in_console() && input.is_terminal() && messages.is_terminal() {
-        eprint!(
-            "\nmywc works in a terminal: open Windows Terminal or PowerShell, and type the \
-             commands there.\nPress Enter to close this window."
-        );
+        eprint!("\n{hint}Press Enter to close this window.");
         let _ = input.read_line(&mut String::new());
     }
 }

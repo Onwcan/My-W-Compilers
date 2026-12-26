@@ -159,11 +159,22 @@ fn check_path(report: &mut Report, toolchain: Option<&Toolchain>) {
             first.display(),
             own.display()
         )),
-        (Some(own), None) => report.problem(&format!(
-            "mywc isn't on PATH, so you have to type its full path. Add this folder to PATH:\n     \
-             {}",
-            own.display()
-        )),
+        (Some(own), None) => {
+            // The zip has this script next to the bin folder.
+            let script = own.with_file_name("install.ps1");
+            let fix = if script.is_file() {
+                format!(
+                    "To change that,\n     run this command and open a new terminal:\n     \
+                     powershell -ExecutionPolicy Bypass -File \"{}\"",
+                    script.display()
+                )
+            } else {
+                format!("Add this folder to PATH:\n     {}", own.display())
+            };
+            report.problem(&format!(
+                "mywc isn't on PATH, so you have to type its full path. {fix}"
+            ));
+        }
         (None, _) => {}
     }
     let foreign = |file: &str| -> Vec<PathBuf> {

@@ -39,7 +39,9 @@ New-Item -ItemType Directory -Force "$root\bin", "$link\utf8" | Out-Null
 Move-Item $Toolchain "$root\toolchain"
 Copy-Item $Mywc "$root\bin\mywc.exe"
 Copy-Item $Mywc "$root\bin\mywcpp.exe"
-Copy-Item "$repo\LICENSE", "$repo\packaging\README.txt" $root
+Copy-Item "$repo\LICENSE", "$repo\packaging\README.txt", "$repo\packaging\install.ps1" $root
+# Most guides call it make.
+Copy-Item "$root\toolchain\bin\mingw32-make.exe" "$root\toolchain\bin\make.exe"
 Copy-Item "$repo\resources\LICENSE", "$repo\resources\*.specs" $link
 
 function Invoke-Checked([string] $Program, [string[]] $Arguments) {
