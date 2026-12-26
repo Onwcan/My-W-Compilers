@@ -193,14 +193,15 @@ deals with this openly:
 
 ## Status
 
-v0.2 is the newest preview. Next is v1.0, which needs signed files.
+v0.2.1 is the newest preview. Next is v0.3, with projects. v1.0 needs signed files.
 
 | Milestone | What it brings |
 |---|---|
 | v0.1 | First preview for early testers: the `mywc` front-end with our own GCC build, unsigned |
-| v0.2 | Second preview: installer, updates, setup for VS Code, signing with your own certificate; still unsigned |
+| v0.2 | Second preview: installer, updates, setup for VS Code, signing with your own certificate; still unsigned. v0.2.1 fixes text in gdb, old encodings in gcc, and a page of the installer |
+| v0.3 | Projects with several files: `mywc new`, `build`, `test` and `watch`, with CMake and Ninja; still unsigned |
 | v1.0 | Every file signed, and the winget package |
-| v1.1 | `watch`, safety checks (`--check`), project templates, Scoop and Chocolatey |
+| v1.1 | Safety checks (`--check`), Scoop and Chocolatey |
 
 ## The toolchain
 
