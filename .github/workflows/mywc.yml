@@ -104,6 +104,9 @@ jobs:
           tar -xf (Get-Item "$env:RUNNER_TEMP\out\*.zip").FullName -C "$env:RUNNER_TEMP\my programs"
           ./tests/run-tests.ps1 -Install "$env:RUNNER_TEMP\my programs\My_W_Compilers" -Work "$env:RUNNER_TEMP\test-work"
 
+      - name: Test signing
+        run: ./tests/test-signing.ps1 -Install "$env:RUNNER_TEMP\my programs\My_W_Compilers" -Work "$env:RUNNER_TEMP\signing"
+
       - name: Test on a Dev Drive
         run: ./tests/test-dev-drive.ps1 -Install "$env:RUNNER_TEMP\my programs\My_W_Compilers" -Work "$env:RUNNER_TEMP\dev-drive"
 

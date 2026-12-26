@@ -1,5 +1,8 @@
 //! Reads what a 64-bit exe or DLL needs from other DLLs.
 
+use std::io::Read;
+use std::path::Path;
+
 /// The names of the DLLs that a program imports. Empty for anything that isn't a 64-bit
 /// Windows program (object files, for example) or that is damaged.
 pub fn imports(file: &[u8]) -> Vec<String> {
@@ -18,17 +21,36 @@ pub fn imports_function(file: &[u8], dlls: &[&str], function: &str) -> bool {
         .any(|(_, list)| image.functions(list).unwrap_or_default().iter().any(|f| f == function))
 }
 
+/// Whether this is a 64-bit program or DLL. Reads only the start of the file.
+pub fn is_program(file: &Path) -> bool {
+    start_of(file).is_some_and(|start| Image::parse(&start).is_some())
+}
+
+/// Whether a program has a signature. It says nothing about who trusts it.
+pub fn is_signed(file: &Path) -> bool {
+    let start = start_of(file).unwrap_or_default();
+    Image::parse(&start).is_some_and(|image| image.signature > 0)
+}
+
+fn start_of(file: &Path) -> Option<Vec<u8>> {
+    let mut start = Vec::new();
+    std::fs::File::open(file).ok()?.take(4096).read_to_end(&mut start).ok()?;
+    Some(start)
+}
+
 struct Image<'a> {
     file: &'a [u8],
     /// Position and number of the section headers.
     sections: (usize, usize),
     /// Address of the list of DLLs, or 0.
     imports: usize,
+    /// Size of the signature, or 0.
+    signature: usize,
 }
 
 impl Image<'_> {
     fn parse(file: &[u8]) -> Option<Image<'_>> {
-        let mut image = Image { file, sections: (0, 0), imports: 0 };
+        let mut image = Image { file, sections: (0, 0), imports: 0, signature: 0 };
         let pe = image.u32_at(0x3C)?;
         if !file.starts_with(b"MZ") || file.get(pe..pe + 4)? != b"PE\0\0" {
             return None;
@@ -39,6 +61,7 @@ impl Image<'_> {
         }
         image.sections = (optional + image.u16_at(pe + 20)?, image.u16_at(pe + 6)?);
         image.imports = image.u32_at(optional + 120)?;
+        image.signature = image.u32_at(optional + 148)?;
         Some(image)
     }
 

@@ -64,11 +64,14 @@ pub struct Own {
     pub dynamic: bool,
     pub pipe: bool,
     pub stack: Option<u64>,
+    pub sign: bool,
+    /// The address of a server for time stamps.
+    pub timestamp: Option<String>,
 }
 
 impl Default for Own {
     fn default() -> Self {
-        Own { utf8: true, dynamic: false, pipe: true, stack: None }
+        Own { utf8: true, dynamic: false, pipe: true, stack: None, sign: true, timestamp: None }
     }
 }
 
@@ -86,14 +89,26 @@ impl Own {
                 "no-utf8" => own.utf8 = false,
                 "dynamic" => own.dynamic = true,
                 "no-pipe" => own.pipe = false,
-                _ => match name.strip_prefix("stack=") {
-                    Some(size) => own.stack = Some(parse_size(size)?),
-                    None => return Err(format!("unknown option --mywc-{name}")),
+                "no-sign" => own.sign = false,
+                _ => match name.split_once('=') {
+                    Some(("stack", size)) => own.stack = Some(parse_size(size)?),
+                    Some(("timestamp", url)) => own.timestamp = Some(parse_address(url)?),
+                    _ => return Err(format!("unknown option --mywc-{name}")),
                 },
             }
         }
+        if own.timestamp.is_some() && !own.sign {
+            return Err("--mywc-timestamp and --mywc-no-sign don't fit together".into());
+        }
         Ok((own, rest))
     }
+}
+
+fn parse_address(url: &str) -> Result<String> {
+    let host = url.strip_prefix("http://").or(url.strip_prefix("https://"));
+    host.filter(|h| !h.is_empty() && !h.starts_with('/')).map(|_| url.to_string()).ok_or_else(
+        || format!("--mywc-timestamp={url}: use the address of a server, such as http://..."),
+    )
 }
 
 /// "8M" -> 8388608. Windows rounds the stack up to 64 KB.
@@ -247,20 +262,45 @@ pub fn add_pipe(own: &Own, args: &[OsString]) -> bool {
         })
 }
 
-/// The exe or DLL that a finished command line has produced, if it uses GCC's runtime
-/// DLLs: those get copied next to it. `args` have their @files expanded.
-pub fn shared_runtime_output(own: &Own, args: &[OsString]) -> Option<PathBuf> {
+/// Whether the result uses GCC's runtime DLLs: those get copied next to it. `args` have
+/// their @files expanded.
+pub fn shared_runtime(own: &Own, args: &[OsString]) -> bool {
+    own.dynamic || args.iter().any(|a| a == "-shared" || a == "--shared" || a == "-mdll")
+}
+
+/// The exe or DLL that a finished command line has produced. Nothing if it only compiled
+/// or printed something. `args` have their @files expanded.
+pub fn output(args: &[OsString]) -> Option<PathBuf> {
     let texts: Vec<_> = args.iter().map(|a| a.to_string_lossy()).collect();
-    let has = |names: &[&str]| texts.iter().any(|a| names.contains(&&**a));
-    let no_link = has(&["-c", "-S", "-E", "-M", "-MM", "-r", "-fsyntax-only"]);
-    if no_link || !(own.dynamic || has(&["-shared", "--shared", "-mdll"])) {
+    let no_link = texts.iter().any(|a| {
+        let other = [
+            "-c",
+            "-S",
+            "-E",
+            "-M",
+            "-MM",
+            "-r",
+            "-fsyntax-only",
+            "-###",
+            "-dumpversion",
+            "-dumpfullversion",
+            "-dumpmachine",
+            "-dumpspecs",
+            "--version",
+            "--target-help",
+        ];
+        let prints = ["--help", "-print-", "--print-"];
+        other.contains(&&**a) || prints.iter().any(|start| a.starts_with(start))
+    });
+    let has_input = !input_positions(args).is_empty() || texts.iter().any(|a| a.starts_with("-l"));
+    if no_link || !has_input {
         return None;
     }
     let mut output = PathBuf::from("a.exe");
     for (i, text) in texts.iter().enumerate() {
-        if text == "-o" {
+        if text == "-o" || text == "--output" {
             output = args.get(i + 1)?.into();
-        } else if let Some(name) = text.strip_prefix("-o") {
+        } else if let Some(name) = text.strip_prefix("--output=").or(text.strip_prefix("-o")) {
             output = name.into();
         }
     }
@@ -350,18 +390,40 @@ mod tests {
     }
 
     #[test]
-    fn output_with_shared_runtime() {
-        let this = std::env::current_exe().unwrap();
-        let output = |args: &[&str]| {
-            let mut args = os(args);
-            args.extend(["-o".into(), this.clone().into_os_string()]);
-            let (own, rest) = Own::take(args).unwrap();
-            shared_runtime_output(&own, &rest)
+    fn finds_the_output() {
+        let this = std::env::current_exe().unwrap().into_os_string().into_string().unwrap();
+        let found = |args: &[&str]| output(&os(args)).is_some_and(|o| o == Path::new(&this));
+        assert!(found(&["a.c", "-o", &this]) && found(&["-shared", "a.o", &format!("-o{this}")]));
+        assert!(found(&["--output", &this, "a.c"]) && found(&["a.c", &format!("--output={this}")]));
+        assert!(found(&["a.c", "-dumpdir", "x/", "-v", "-o", &this]));
+        assert!(found(&["-shared", "-Wl,--whole-archive", "-lparts", "-o", &this]));
+        assert!(!found(&["a.c", "-o", "no-such-file.exe"]) && !found(&["-v", "-o", &this]));
+        for other in ["-c", "-E", "--version", "--help=common", "-print-search-dirs", "-###"] {
+            assert!(!found(&["a.c", "-o", &this, other]), "{other}");
+        }
+    }
+
+    #[test]
+    fn shared_runtimes() {
+        let shared = |args: &[&str]| {
+            let (own, rest) = Own::take(os(args)).unwrap();
+            shared_runtime(&own, &rest)
         };
-        assert_eq!(output(&["-shared", "a.c"]), Some(this.clone()));
-        assert_eq!(output(&["--mywc-dynamic", "a.c"]), Some(this.clone()));
-        assert_eq!(output(&["a.c"]), None);
-        assert_eq!(output(&["-shared", "-c", "a.c"]), None);
+        assert!(shared(&["-shared", "a.c"]) && shared(&["--mywc-dynamic", "a.c"]));
+        assert!(!shared(&["a.c"]));
+    }
+
+    #[test]
+    fn signing_options() {
+        let own = |args: &[&str]| Own::take(os(args)).map(|(own, _)| own);
+        assert!(own(&["a.c"]).unwrap().sign && !own(&["--mywc-no-sign"]).unwrap().sign);
+        let url = "http://127.0.0.1:80/a?b=c";
+        let stamped = own(&[&format!("--mywc-timestamp={url}")]).unwrap();
+        assert_eq!(stamped.timestamp.as_deref(), Some(url));
+        for bad in ["", "x", "ftp://a", "http://", "http:///x"] {
+            assert!(own(&[&format!("--mywc-timestamp={bad}")]).is_err(), "{bad}");
+        }
+        assert!(own(&["--mywc-no-sign", "--mywc-timestamp=http://a"]).is_err());
     }
 
     #[test]

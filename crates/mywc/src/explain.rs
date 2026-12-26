@@ -46,10 +46,18 @@ Smart App Control checks every new program that has no trusted signature, and no
 predict the result: a program that ran can be blocked after the next edit.
 Your choices:
   - Build it again after your next change; the new file may be allowed.
+  - If you already have a certificate for signing programs, mywc can use it: mywc sign
   - Turn Smart App Control off yourself, in Windows Security > App & browser control.
     That lowers the protection of the whole PC, and mywc never does it for you. On an
     up-to-date Windows 11 you can turn it on again later. Microsoft's explanation:
     https://support.microsoft.com/kb/5008908";
+
+/// The same for a program that mywc has signed with the user's certificate.
+pub const SIGNED_PROGRAM_BLOCKED: &str = "\
+Windows Smart App Control blocked this program, although it is signed. This is not a bug in
+your code. Smart App Control counts only certificates from issuers that Windows trusts on
+every PC, so a certificate that you or your company made yourselves doesn't help here.
+Build it again after your next change; the new file may be allowed.";
 
 /// Shown once, at the first `run` on a PC where Smart App Control is on.
 pub const SMART_APP_CONTROL_IS_ON: &str = "\

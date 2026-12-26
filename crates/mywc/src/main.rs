@@ -2,6 +2,7 @@
 
 mod args;
 mod cache;
+mod certificates;
 mod doctor;
 mod explain;
 mod init;
@@ -10,6 +11,7 @@ mod notices;
 mod pe;
 mod run;
 mod sha256;
+mod sign;
 mod toolchain;
 mod update;
 mod win;
@@ -34,6 +36,7 @@ Build and run C and C++ programs with GCC.
   mywc cache clean              delete the programs that run has kept
   mywc update                   install the newest version
   mywc update off               don't look for new versions by itself (or on)
+  mywc sign on                  sign what you build with your own certificate (or off)
   mywc notices                  write the license notices to share with a program
   mywc help                     this text
 
@@ -48,6 +51,8 @@ Options for every build:
                       programs that share C++ objects or exceptions with a DLL
   --mywc-no-utf8      leave out the UTF-8 setup of the program and its console
   --mywc-no-pipe      run only: don't add gcc's -pipe
+  --mywc-no-sign      don't sign this program, although signing is on
+  --mywc-timestamp=URL  not for run: keep the signature valid after the certificate ends
 ";
 
 fn main() {
@@ -110,6 +115,7 @@ fn dispatch(command: Language, mut args: Vec<OsString>) -> Result<i32> {
         }
         Some("cache") => clean_cache(&args[1..]),
         Some("notices") => notices::notices(args.len() - 1),
+        Some("sign") => sign::command(&args[1..]),
         Some("update") => update::update(&args[1..]),
         _ => {
             let code = compile(command, args)?;
@@ -132,17 +138,32 @@ fn wait_in_own_window(hint: &str) {
 /// Plain mode: gcc's own command line, with our defaults in front.
 fn compile(command: Language, args: Vec<OsString>) -> Result<i32> {
     let (own, args) = Own::take(args)?;
+    let certificate = if own.sign { sign::chosen() } else { None };
+    if own.timestamp.is_some() && certificate.is_none() {
+        return Err(
+            "--mywc-timestamp needs a signature. To sign what you build: mywc sign on".into()
+        );
+    }
     let toolchain = Toolchain::find()?;
     let seen = args::expand_files(&args);
     let mut gcc = args::defaults(&own, &seen, &toolchain.link);
     gcc.extend(args);
     let code = toolchain.compile(args::language(command, &seen), &gcc)?;
-    if code == 0 {
-        if let Some(program) = args::shared_runtime_output(&own, &seen) {
-            for name in toolchain.copy_runtime(&program)? {
-                eprintln!("mywc: copied {name} next to {}", program.display());
-            }
+    let Some(program) = args::output(&seen).filter(|_| code == 0) else { return Ok(code) };
+    if args::shared_runtime(&own, &seen) {
+        for name in toolchain.copy_runtime(&program)? {
+            eprintln!("mywc: copied {name} next to {}", program.display());
         }
+    }
+    if let Some(certificate) = certificate {
+        // An error, so that nobody shares the program and thinks that it is signed.
+        sign::sign(&program, &certificate, own.timestamp.as_deref()).map_err(|e| {
+            format!(
+                "{} is built, but not signed: {e}\nTo build without a signature: --mywc-no-sign, or \
+                 for all builds: mywc sign off",
+                program.display()
+            )
+        })?;
     }
     Ok(code)
 }

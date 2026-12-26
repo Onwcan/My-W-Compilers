@@ -8,7 +8,7 @@ use std::time::{Instant, SystemTime};
 use crate::args::{self, Language, Own, Result};
 use crate::cache::{self, Hash, Program};
 use crate::toolchain::Toolchain;
-use crate::{explain, pe, win};
+use crate::{explain, pe, sign, win};
 
 /// Exit code when Windows refuses to start the program; shells use it the same way.
 const CANT_START: i32 = 126;
@@ -67,6 +67,13 @@ impl Request {
             None => Vec::new(),
         };
         let (own, args) = Own::take(args)?;
+        if own.timestamp.is_some() {
+            return Err(
+                "--mywc-timestamp is for programs that you share, so run doesn't take it. \
+                        Build without run: mywc main.c -o main"
+                    .into(),
+            );
+        }
         let mut request =
             Request { profile: Profile::Default, time: false, own, build: Vec::new(), program };
         for arg in args {
@@ -288,6 +295,7 @@ fn build_key(
     compiler: &Path,
     args: &[OsString],
     seen: &[OsString],
+    certificate: &str,
 ) -> String {
     let mut key = Hash::new();
     key.add(env!("CARGO_PKG_VERSION").as_bytes());
@@ -311,6 +319,7 @@ fn build_key(
     for arg in args.iter().chain([&"--".into()]).chain(seen) {
         key.add(arg.as_encoded_bytes());
     }
+    key.add(certificate.as_bytes());
     key.hex()
 }
 
@@ -400,7 +409,9 @@ fn build(
     }
     gcc.extend(request.build.iter().cloned());
 
-    let key = build_key(toolchain, &toolchain.compiler(language), &gcc, seen);
+    let certificate = sign::chosen_for_run(request.own.sign);
+    let used = certificate.as_deref().unwrap_or("");
+    let key = build_key(toolchain, &toolchain.compiler(language), &gcc, seen, used);
     if program.is_fresh(&key) {
         program.touch();
         return Ok(Build::Cached);
@@ -424,7 +435,11 @@ fn build(
             return Ok(Build::Failed(code));
         }
         let (mut files, absent) = files_named(seen);
-        let read = files_read(&folder, inputs, &toolchain.root);
+        let mut read = files_read(&folder, inputs, &toolchain.root);
+        if let Some(Err(e)) = certificate.map(|c| sign::sign(&new, &c, None)) {
+            eprintln!("mywc: this program isn't signed, so Smart App Control may block it: {e}");
+            read = None; // so that the next run tries again
+        }
         program.replace_exe(&new)?;
         toolchain.copy_runtime(&program.exe)?;
         if let Some(read) = read {
@@ -449,7 +464,11 @@ fn start(exe: &Path, request: &Request) -> Result<i32> {
     let mut child = match Command::new(exe).args(&request.program).spawn() {
         Ok(child) => child,
         Err(e) if e.raw_os_error() == Some(win::ERROR_BLOCKED) => {
-            eprintln!("mywc: {}", explain::PROGRAM_BLOCKED);
+            let signed = pe::is_signed(exe);
+            eprintln!(
+                "mywc: {}",
+                if signed { explain::SIGNED_PROGRAM_BLOCKED } else { explain::PROGRAM_BLOCKED }
+            );
             return Ok(CANT_START);
         }
         Err(e) => return Err(format!("can't start {}: {e}", exe.display())),

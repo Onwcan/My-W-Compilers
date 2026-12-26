@@ -114,8 +114,8 @@ Control, Microsoft Defender and Dev Drive) and explains what it finds.
 If you build a server, Windows Firewall asks about it when it starts for the first time.
 Cancel is fine when only your own PC connects to it. `mywc` never changes the firewall.
 
-`mywc gdb`, `mywc init vscode`, `mywc notices` and `mywc update` are new and come with the next
-version.
+`mywc gdb`, `mywc init vscode`, `mywc notices`, `mywc sign` and `mywc update` are new and come
+with the next version.
 
 ### Updates
 
@@ -128,6 +128,27 @@ Once a day, `mywc` asks GitHub whether there is a new version, and tells you in 
 installs nothing by itself and sends nothing about you or your programs. `mywc update off`
 turns this off, and so does a checkbox in the installer. [PRIVACY.md](PRIVACY.md) has the
 details.
+
+### Signing your programs
+
+If you already have a certificate for signing programs, `mywc` can sign everything you build
+with it. You need no other tool. You don't need a certificate to use `mywc`.
+
+```powershell
+mywc sign                  # shows your certificates
+mywc sign on               # from now on, every build is signed (off: no more)
+```
+
+- The certificate has to be in Windows' certificate store for your user (Personal), or on a
+  USB token that shows it there. `mywc` only reads the store. It keeps the number of the
+  certificate you chose, never a key or a password.
+- Nothing is signed before `mywc sign on`, because a signature shows your name to everybody
+  who gets the program.
+- `mywc run` signs only while Smart App Control is on. Some signing services charge for every
+  signature, and `run` builds often.
+- `--mywc-no-sign` leaves one build unsigned.
+- `--mywc-timestamp=URL` adds a time stamp, so that the signature of a program you share stays
+  valid after your certificate ends. The issuer of your certificate has the address for it.
 
 ### VS Code
 
@@ -166,7 +187,8 @@ deals with this openly:
 - Every file we ship will be signed, using free code signing for open-source
   projects.
 - If you already have a code-signing certificate, `mywc` signs every program you
-  build with it.
+  build with it, [once you turn that on](#signing-your-programs). Smart App Control counts
+  only certificates from issuers that Windows trusts, not self-made ones.
 - If you don't, `mywc` explains what Smart App Control does when it blocks a program,
   and what your options are. It never asks you to buy a certificate.
 

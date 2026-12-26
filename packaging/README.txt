@@ -29,6 +29,7 @@ Use
      mywc gdb main.exe          find bugs with gdb; build with -g first
      mywc init vscode           set up a project folder for VS Code
      mywc notices               write the license notices to share with a program
+     mywc sign on               sign what you build with your own certificate, if you have one
      mywc update                install the newest version
      mywc help                  all commands and options
 

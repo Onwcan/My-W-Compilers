@@ -2,7 +2,8 @@
 
 My_W_Compilers collects nothing. There are no statistics, no crash reports and no accounts.
 
-Two things in `mywc` use the internet, and both only ask GitHub, where the releases are:
+`mywc` uses the internet for two things of its own, and both only ask GitHub, where the
+releases are:
 
 - **Looking for a new version.** At most once a day, after you build or run something in a
   terminal, `mywc` asks GitHub for the list of releases. It only tells you about a new
@@ -19,6 +20,21 @@ says what GitHub does with requests.
 To turn the daily question off, run `mywc update off`, or clear the checkbox in the installer.
 `mywc update on` turns it on again. It never happens in scripts and CI runs. The version for the
 Microsoft Store doesn't do it at all, because the Store takes care of updates.
+
+## Signing
+
+`mywc sign` uses a certificate that is already on your PC. `mywc` stores only its number, in
+`%LOCALAPPDATA%\My_W_Compilers`, and sends nothing. Two things can use the internet, and neither
+goes to us:
+
+- **`--mywc-timestamp=URL`**, only in builds where you write it. Windows then sends a hash of the
+  signature to the server you name, and gets a time stamp back. Your program isn't sent.
+- **Your certificate's own software**, if the key is with a signing service instead of on your PC.
+
+A signed program contains your certificate, with the name in it. Everybody who gets the program
+can read it.
+
+## Everything else
 
 `gcc`, `g++`, `gdb`, `make` and the other tools of the toolchain don't look for updates. The
 programs you build contain nothing from us that uses the internet.

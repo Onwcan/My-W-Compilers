@@ -5,7 +5,7 @@ use std::process::Command;
 
 use crate::toolchain::Toolchain;
 use crate::win::{self, DevDrive, SmartAppControl};
-use crate::{cache, run, update};
+use crate::{cache, certificates, run, sign, update};
 
 /// Prints the results and counts the problems.
 struct Report {
@@ -73,6 +73,7 @@ pub fn doctor() -> i32 {
     println!("mywc {}\n", env!("CARGO_PKG_VERSION"));
     let toolchain = check_toolchain(&mut report);
     check_smart_app_control(&mut report);
+    check_signing(&mut report);
     check_path(&mut report, toolchain.as_ref());
     check_variables(&mut report);
     check_console(&report);
@@ -146,6 +147,23 @@ fn check_smart_app_control(report: &mut Report) {
              turn it on by itself. It can then block programs you build.",
         ),
         SmartAppControl::Unknown => report.note("Smart App Control: this Windows doesn't say."),
+    }
+}
+
+fn check_signing(report: &mut Report) {
+    if let Some(thumbprint) = sign::chosen() {
+        match sign::find(&thumbprint) {
+            Ok(certificate) => report.ok(&format!(
+                "mywc signs what it builds with the certificate of {} (until {}).",
+                certificate.owner, certificate.last_day
+            )),
+            Err(e) => report.problem(&format!("mywc can't sign what it builds: {e}")),
+        }
+    } else if certificates::list().is_ok_and(|list| !list.is_empty()) {
+        report.note(
+            "This PC has a certificate for signing programs. mywc can sign what you build with it:\n     \
+             mywc sign",
+        );
     }
 }
 
