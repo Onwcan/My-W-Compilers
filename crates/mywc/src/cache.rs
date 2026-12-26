@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use crate::args::Result;
+use crate::win;
 
 const RECORD: &str = "build.txt";
 const RECORD_FORMAT: &str = "mywc-cache 1";
@@ -43,8 +44,19 @@ pub fn root() -> Result<PathBuf> {
     std::env::var_os("LOCALAPPDATA")
         .map(PathBuf::from)
         .filter(|p| p.is_absolute())
-        .map(|p| p.join("My_W_Compilers").join("cache"))
+        .map(|p| root_in(p, win::package_family()))
         .ok_or_else(|| "the variable LOCALAPPDATA isn't set; Windows normally sets it".into())
+}
+
+/// Windows redirects what a package writes to `%LOCALAPPDATA%`, and the programs that it
+/// starts wouldn't find their own files. The package's own folder is always real, and
+/// Windows deletes it together with the package.
+fn root_in(local: PathBuf, package: Option<String>) -> PathBuf {
+    let base = match package {
+        Some(name) => local.join("Packages").join(name).join("LocalCache"),
+        None => local,
+    };
+    base.join("My_W_Compilers").join("cache")
 }
 
 /// Size and time of a file.
@@ -305,6 +317,14 @@ mod tests {
         fs::create_dir_all(&program.dir).unwrap();
         fs::write(&program.exe, "exe").unwrap();
         program
+    }
+
+    #[test]
+    fn a_package_has_its_own_cache() {
+        let root = |package: Option<&str>| root_in("local".into(), package.map(String::from));
+        assert!(root(None).ends_with("local/My_W_Compilers/cache"));
+        let packaged = root(Some("My_1a2b"));
+        assert!(packaged.ends_with("local/Packages/My_1a2b/LocalCache/My_W_Compilers/cache"));
     }
 
     #[test]

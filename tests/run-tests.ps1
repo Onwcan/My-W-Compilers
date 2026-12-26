@@ -9,12 +9,17 @@
   another name for a moment.
   Works in Windows PowerShell 5.1 and PowerShell 7. Exits with 1 if a test fails.
 
+.PARAMETER PackageFamily
+  Only for the Store package (test-msix.ps1): the name that Windows gave it. The commands
+  and the cache are in other folders then, and the install folder can't be renamed.
+
 .EXAMPLE
   .\run-tests.ps1 -Install C:\t\My_W_Compilers -Work C:\t\work
 #>
 param(
     [Parameter(Mandatory = $true)] [string] $Install,
     [Parameter(Mandatory = $true)] [string] $Work,
+    [string] $PackageFamily,
     [string] $Summary = $env:GITHUB_STEP_SUMMARY
 )
 
@@ -30,11 +35,12 @@ $appData = Join-Path $Work 'app data'
 New-Item -ItemType Directory -Force $tmp, $appData | Out-Null
 Copy-Item "$PSScriptRoot\src\*" $Work
 
-$bin = Join-Path $Install 'bin'
+$bin = if ($PackageFamily) { "$env:LOCALAPPDATA\Microsoft\WindowsApps" } else { Join-Path $Install 'bin' }
 $mywc = Join-Path $bin 'mywc.exe'
 $mywcpp = Join-Path $bin 'mywcpp.exe'
 $tools = Join-Path $Install 'toolchain\bin'
-$cache = Join-Path $appData 'My_W_Compilers\cache'
+$cacheName = if ($PackageFamily) { "Packages\$PackageFamily\LocalCache\My_W_Compilers\cache" } else { 'My_W_Compilers\cache' }
+$cache = Join-Path $appData $cacheName
 
 # Only mywc and Windows on PATH: no other compiler and no runtime DLLs.
 $gitBash = "$env:ProgramFiles\Git\bin\bash.exe"
@@ -145,10 +151,11 @@ Write-Host "PC: $pc"
 Get-ChildItem $Work -File | ForEach-Object { $_.LastWriteTime = (Get-Date).AddMinutes(-5) }
 
 # --- mywc itself --------------------------------------------------------------
-$foreign = @(Get-Imports $mywc | Where-Object {
+$file = Join-Path $Install 'bin\mywc.exe'
+$foreign = @(Get-Imports $file | Where-Object {
         $_ -notlike 'api-ms-win-*' -and $_ -notin @('kernel32.dll', 'kernelbase.dll', 'ntdll.dll', 'advapi32.dll', 'bcryptprimitives.dll', 'ws2_32.dll', 'userenv.dll') })
 Add-Result 'mywc.exe needs only Windows' ($foreign.Count -eq 0) "other DLLs: $($foreign -join ', ')"
-$traces = @(foreach ($f in @($mywc) + @(Get-ChildItem "$Install\share" -Recurse -File | ForEach-Object { $_.FullName })) {
+$traces = @(foreach ($f in @($file) + @(Get-ChildItem "$Install\share" -Recurse -File | ForEach-Object { $_.FullName })) {
         foreach ($t in @('runneradmin', 'D:\a\', 'D:/a/', $env:USERPROFILE)) { if (Test-HasText $f $t) { "$(Split-Path $f -Leaf): $t" } }
     })
 Add-Result 'no traces of the build machine' ($traces.Count -eq 0) "found: $($traces -join ', ')"
@@ -351,7 +358,7 @@ $Work = Join-Path $Work "user $letters"
 $env:TMP = Join-Path $Work 'tmp'
 $env:TEMP = $env:TMP
 $env:LOCALAPPDATA = Join-Path $Work 'app data'
-$cache = Join-Path $env:LOCALAPPDATA 'My_W_Compilers\cache'
+$cache = Join-Path $env:LOCALAPPDATA $cacheName
 New-Item -ItemType Directory -Force $env:TMP, $env:LOCALAPPDATA | Out-Null
 Copy-Item "$PSScriptRoot\src\*" $Work
 
@@ -377,19 +384,21 @@ Add-Result 'folder name: run from the cache' ($r.Exit -eq 0 -and $first -and (Ge
 Set-Source 'named\value.h' '#define VALUE 2'
 Test-Run 'folder name: run with a changed header' (Invoke-Proc $mywc $run) 0 @("2 $letters")
 
-# mywc and its toolchain in such a folder.
-$renamed = Join-Path (Split-Path $Install) "My W $letters"
-try {
-    Rename-Folder $Install (Split-Path $renamed -Leaf)
-    $moved = Join-Path $renamed 'bin\mywc.exe'
-    Test-Build 'folder name of mywc: C' $moved @('hello.c', '-o', 'moved') 'moved.exe' @('hello from C')
-    Test-Build 'folder name of mywc: C++' $moved @('hello.cpp', '-o', 'movedpp') 'movedpp.exe' @('hello from C++')
-    Test-Run 'folder name of mywc: run' (Invoke-Proc $moved @('run', 'hello.c')) 0 @('hello from C')
-} catch {
-    Add-Result 'folder name of mywc' $false "$_"
-} finally {
-    if (Test-Path -LiteralPath $renamed) {
-        try { Rename-Folder $renamed (Split-Path $Install -Leaf) } catch { Add-Result 'folder name of mywc: old name again' $false "$_" }
+# mywc and its toolchain in such a folder. Nobody can rename the folder of a package.
+if (-not $PackageFamily) {
+    $renamed = Join-Path (Split-Path $Install) "My W $letters"
+    try {
+        Rename-Folder $Install (Split-Path $renamed -Leaf)
+        $moved = Join-Path $renamed 'bin\mywc.exe'
+        Test-Build 'folder name of mywc: C' $moved @('hello.c', '-o', 'moved') 'moved.exe' @('hello from C')
+        Test-Build 'folder name of mywc: C++' $moved @('hello.cpp', '-o', 'movedpp') 'movedpp.exe' @('hello from C++')
+        Test-Run 'folder name of mywc: run' (Invoke-Proc $moved @('run', 'hello.c')) 0 @('hello from C')
+    } catch {
+        Add-Result 'folder name of mywc' $false "$_"
+    } finally {
+        if (Test-Path -LiteralPath $renamed) {
+            try { Rename-Folder $renamed (Split-Path $Install -Leaf) } catch { Add-Result 'folder name of mywc: old name again' $false "$_" }
+        }
     }
 }
 

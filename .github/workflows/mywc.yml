@@ -27,6 +27,10 @@ on:
         description: Take the toolchain from the newest release, even if a build still has it
         type: boolean
         default: false
+      store_package:
+        description: Make and test the Microsoft Store package too
+        type: boolean
+        default: false
   workflow_call: # by the release workflow
     inputs:
       release:
@@ -101,6 +105,44 @@ jobs:
         with:
           name: My_W_Compilers-preview
           path: ${{ runner.temp }}/out/*.zip
+          compression-level: 0
+          retention-days: 14
+          if-no-files-found: warn
+
+  # A trial, only when started by hand with the checkbox: packaging/msix/make-msix.ps1.
+  store-package:
+    if: inputs.store_package
+    needs: build
+    runs-on: windows-2025
+    timeout-minutes: 30
+    steps:
+      - name: Keep line endings as committed
+        run: git config --global core.autocrlf false
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: My_W_Compilers-preview
+          path: ${{ runner.temp }}/zip
+
+      - name: Make the package
+        run: |
+          New-Item -ItemType Directory "$env:RUNNER_TEMP\files" | Out-Null
+          tar -xf (Get-Item "$env:RUNNER_TEMP\zip\*.zip").FullName -C "$env:RUNNER_TEMP\files"
+          ./packaging/msix/make-msix.ps1 -Folder "$env:RUNNER_TEMP\files\My_W_Compilers" -Out "$env:RUNNER_TEMP\out"
+
+      - name: Install and test the package
+        shell: powershell
+        run: ./tests/test-msix.ps1 -Package (Get-Item "$env:RUNNER_TEMP\out\*.msix").FullName -Work "$env:RUNNER_TEMP\test-work"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: success() || failure()
+        with:
+          name: My_W_Compilers-store-package-test
+          path: ${{ runner.temp }}/out/*.msix
           compression-level: 0
           retention-days: 14
           if-no-files-found: warn

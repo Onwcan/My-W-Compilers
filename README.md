@@ -173,7 +173,8 @@ cargo build --release
 ```
 crates/mywc/         the front-end: mywc and mywcpp
 resources/           files that mywc links into programs: UTF-8 manifest, start-up code
-packaging/           puts mywc and the toolchain together into the zip
+packaging/           puts mywc and the toolchain together into the zip, and in msix/ into a
+                     Microsoft Store package (a trial)
 tests/               tests of the finished folder, with sample programs
 toolchain/           the GCC toolchain build: scripts, pinned sources, patches, tests
 .github/workflows/   CI: mywc (on every change and after a toolchain build), and by hand

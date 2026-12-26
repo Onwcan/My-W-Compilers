@@ -29,11 +29,15 @@ impl Report {
 
 /// Folders on PATH that contain `file`, each folder once.
 fn on_path(file: &str) -> Vec<PathBuf> {
+    path_folders(|folder| folder.join(file).is_file())
+}
+
+fn path_folders(fits: impl Fn(&Path) -> bool) -> Vec<PathBuf> {
     let mut found: Vec<PathBuf> = Vec::new();
     let path = std::env::var_os("PATH").unwrap_or_default();
     for folder in std::env::split_paths(&path) {
         let known = found.iter().any(|f| same_folder(f, &folder));
-        if !known && folder.is_absolute() && folder.join(file).is_file() {
+        if !known && folder.is_absolute() && fits(&folder) {
             found.push(folder);
         }
     }
@@ -121,9 +125,20 @@ fn check_smart_app_control(report: &mut Report) {
 }
 
 fn check_path(report: &mut Report, toolchain: Option<&Toolchain>) {
+    let packaged = win::package_family().is_some();
     let own = std::env::current_exe().ok().and_then(|e| e.parent().map(PathBuf::from));
-    let mywc = on_path("mywc.exe");
+    let mywc = path_folders(|folder| {
+        let mywc = folder.join("mywc.exe");
+        mywc.is_file() || win::is_alias(&mywc)
+    });
     match (&own, mywc.first()) {
+        (_, Some(first)) if packaged && win::is_alias(&first.join("mywc.exe")) => {
+            report.ok("mywc is on PATH, so it works in every folder.");
+        }
+        (_, None) if packaged => report.problem(
+            "The command mywc is turned off. Turn it on in Windows: Settings > Apps > Advanced\n     \
+             app settings > App execution aliases.",
+        ),
         (Some(own), Some(first)) if same_folder(own, first) => {
             report.ok("mywc is on PATH, so it works in every folder.");
         }

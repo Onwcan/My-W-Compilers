@@ -2,7 +2,9 @@
 
 use std::ffi::{c_void, OsStr};
 use std::os::windows::ffi::OsStrExt;
+use std::os::windows::fs::MetadataExt;
 use std::os::windows::io::AsRawHandle;
+use std::path::Path;
 use std::process::Child;
 use std::time::Duration;
 
@@ -14,6 +16,7 @@ const SEM_NOGPFAULTERRORBOX: u32 = 0x0002;
 const HKEY_LOCAL_MACHINE: usize = 0x8000_0002;
 const RRF_RT_REG_DWORD: u32 = 0x10;
 const CP_UTF8: u32 = 65001;
+const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
 const JOB_EXTENDED_LIMITS: i32 = 9;
 const JOB_SILENT_BREAKAWAY_OK: u32 = 0x1000;
 const JOB_KILL_ON_CLOSE: u32 = 0x2000;
@@ -48,6 +51,7 @@ extern "system" {
     fn SetConsoleCtrlHandler(handler: extern "system" fn(u32) -> i32, add: i32) -> i32;
     fn GetConsoleOutputCP() -> u32;
     fn SetConsoleOutputCP(code_page: u32) -> i32;
+    fn GetCurrentPackageFamilyName(len: *mut u32, name: *mut u16) -> i32;
     fn CreateJobObjectW(attributes: *const c_void, name: *const u16) -> *mut c_void;
     fn SetInformationJobObject(
         job: *mut c_void,
@@ -172,6 +176,23 @@ pub fn usage(child: &Child) -> Option<(Duration, usize)> {
             && GetProcessTimes(handle, &mut creation, &mut exit, &mut kernel, &mut user) != 0
     };
     ok.then(|| (Duration::from_nanos((kernel + user) * 100), memory.peak_working_set))
+}
+
+/// The name that Windows gives our package, if mywc was installed as one (Microsoft Store).
+pub fn package_family() -> Option<String> {
+    let mut name = [0u16; 65]; // the longest name has 64 letters
+    let mut len = name.len() as u32;
+    // SAFETY: `name` has room for `len` letters.
+    let status = unsafe { GetCurrentPackageFamilyName(&mut len, name.as_mut_ptr()) };
+    let letters = name.get(..(len as usize).checked_sub(1)?)?;
+    (status == 0).then(|| String::from_utf16_lossy(letters))
+}
+
+/// Whether `path` only points to a program. That is how the commands of a package appear
+/// on PATH.
+pub fn is_alias(path: &Path) -> bool {
+    std::fs::symlink_metadata(path)
+        .is_ok_and(|m| m.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0)
 }
 
 #[derive(Debug, PartialEq, Eq, Clone, Copy)]
