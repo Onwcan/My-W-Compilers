@@ -72,8 +72,9 @@ check this too. If you want to build the toolchain yourself, you can do it on Wi
    Get-FileHash .\My_W_Compilers-*-x64.zip
    ```
 
-2. Unpack it to a folder of your own, for example `C:\My_W_Compilers`, and add its `bin`
-   folder to your PATH. The `README.txt` in the zip explains how.
+2. Unpack it, for example to `C:\`. That gives you the folder `C:\My_W_Compilers`. Add its
+   `bin` folder to your PATH, for example `C:\My_W_Compilers\bin`. The `README.txt` in the
+   zip explains how.
 3. Open a new terminal and run `mywc doctor`.
 
 Smart App Control blocks unsigned programs, and nobody can predict which ones. Please don't

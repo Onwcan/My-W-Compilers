@@ -5,8 +5,8 @@ GCC and G++ for Windows 11, with two small commands: mywc for C and mywcpp for C
 
 Start
 -----
-1. Unpack the whole zip to a folder of your own, for example C:\My_W_Compilers.
-   Keep the folders together: mywc.exe needs the others.
+1. Unpack the whole zip, for example to C:\. That gives you the folder C:\My_W_Compilers.
+   Keep the folders in it together: mywc.exe needs the others.
 2. Add the bin folder to PATH: open Start, type "environment variables", choose
    "Edit environment variables for your account", select Path, Edit, New, and enter
    the bin folder, for example C:\My_W_Compilers\bin. Open a new terminal afterwards.
