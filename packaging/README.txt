@@ -28,6 +28,12 @@ ones. This preview therefore works reliably only on PCs where Smart App Control 
 already. Please don't turn it off just to try this preview: it protects the whole PC, and
 a signed version is planned. "mywc doctor" shows its state.
 
+If you share your programs
+--------------------------
+You can share and sell what you build. Every program contains small parts of mingw-w64 (its
+C runtime and thread library), and their licenses ask for their notices to come along. So
+put a copy of NOTICES-for-your-programs.txt from this folder next to the program.
+
 Remove
 ------
 Run "mywc cache clean", delete the folder, and take the bin folder out of PATH again.
@@ -35,7 +41,14 @@ Run "mywc cache clean", delete the folder, and take the bin folder out of PATH a
 Licenses
 --------
 mywc: Apache License 2.0 (LICENSE). The files in share\link become part of your programs
-and are free of conditions (0BSD). GCC and the other tools keep their own licenses:
-toolchain\share\licenses.
+and are free of conditions (0BSD). mywc.exe contains parts of Rust's standard library:
+share\licenses. GCC and the other tools keep their own licenses: toolchain\share\licenses.
 
-https://github.com/Onwcan/My-W-Compilers
+Source code
+-----------
+The source code of everything in this folder, with our changes and build scripts, is on
+the page where this version is offered, in the file whose name ends in -source.zip:
+
+https://github.com/Onwcan/My-W-Compilers/releases
+
+Questions and problems: https://github.com/Onwcan/My-W-Compilers/issues

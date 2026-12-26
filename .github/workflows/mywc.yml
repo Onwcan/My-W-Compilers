@@ -21,13 +21,20 @@ on:
     types: [completed]
     branches: [main]
   workflow_dispatch:
+  workflow_call: # by the release workflow
+    inputs:
+      release:
+        description: Makes a release, so an old toolchain is an error, not only a warning
+        type: boolean
+        default: false
 
 permissions:
   contents: read
   actions: read # to download the toolchain from its own workflow run
 
 concurrency:
-  group: mywc-${{ github.ref }}
+  # The name is "release" when the release workflow calls this one, so a push doesn't stop it.
+  group: ${{ github.workflow }}-${{ github.ref }}
   # A toolchain build that failed or was cancelled must not stop a run of a push.
   cancel-in-progress: ${{ github.event_name != 'workflow_run' }}
 
@@ -67,6 +74,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           BRANCH: ${{ github.event.repository.default_branch }}
+          RELEASE: ${{ inputs.release }}
         run: |
           $run, $commit = (gh run list --workflow toolchain-cross.yml --branch $env:BRANCH --event workflow_dispatch --status success --limit 1 --json 'databaseId,headSha' --jq '.[0] | "\(.databaseId) \(.headSha)"') -split ' '
           if ($run -notmatch '^\d+$') { throw 'No successful toolchain build found. Start "toolchain (Linux cross build)" first.' }
@@ -79,7 +87,10 @@ jobs:
           $here = git ls-tree --format='%(objectname) %(path)' HEAD toolchain/
           $changed = @(Compare-Object $built $here | ForEach-Object { ($_.InputObject -split ' ', 2)[1] } | Where-Object { $_ -notmatch $other } | Sort-Object -Unique)
           if ($changed) {
-            $text = "The newest toolchain build (run $run) is older than the changes in $($changed -join ', '), so tests that need them fail. Start `"toolchain (Linux cross build)`". When it is green, this workflow runs again by itself."
+            $text = "The newest toolchain build (run $run) is older than the changes in $($changed -join ', ')"
+            # The source code of a release has to be the one that its programs were built from.
+            if ($env:RELEASE -eq 'true') { throw "$text. Start `"toolchain (Linux cross build)`", and make the release when it is green." }
+            $text += ", so tests that need them fail. Start `"toolchain (Linux cross build)`". When it is green, this workflow runs again by itself."
             "::warning title=Old toolchain::$text"
             "**Old toolchain:** $text`n" >> $env:GITHUB_STEP_SUMMARY
           }

@@ -8,9 +8,9 @@ Easy GCC and G++ for Windows 11: one-step install, gcc-like commands, and every
 security feature left on.
 
 > [!NOTE]
-> **Early development.** There is no release to download or install yet. The GCC
-> toolchain is built and tested in CI. The `mywc` commands exist in a first version,
-> which is being tested for the v0.1 preview.
+> **Early development.** v0.1 is a first preview for early testers. It is a zip without an
+> installer, and its files aren't signed yet, so it works reliably only on PCs where Smart
+> App Control is already off. See [Try the preview](#try-the-preview).
 
 My_W_Compilers is not a new compiler. It packages a Windows build of GCC
 (MinGW-w64 with the UCRT runtime), built from source in CI, and adds two small
@@ -32,8 +32,8 @@ Setting up GCC on Windows is harder than it should be:
 - With Smart App Control on, Windows blocks freshly built programs because they
   aren't signed.
 
-My_W_Compilers fixes these with one installer, one well-chosen GCC variant and good
-defaults. It never turns off or works around a Windows security feature.
+My_W_Compilers is made to fix these with one installer, one well-chosen GCC variant and
+good defaults. It never turns off or works around a Windows security feature.
 
 ## Fully native
 
@@ -61,6 +61,24 @@ Where we build the toolchain and where you use it are two separate things:
 Compiling GCC on Linux is faster, and that is the only reason we do it. The result
 contains no Linux programs and no files or folders from the build machine; the tests
 check this too. If you want to build the toolchain yourself, you can do it on Windows.
+
+## Try the preview
+
+1. Download `My_W_Compilers-<version>-x64.zip` from the
+   [Releases page](https://github.com/Onwcan/My-W-Compilers/releases). To check the
+   download, compare the output of this command with `SHA256SUMS.txt` on the same page:
+
+   ```powershell
+   Get-FileHash .\My_W_Compilers-*-x64.zip
+   ```
+
+2. Unpack it to a folder of your own, for example `C:\My_W_Compilers`, and add its `bin`
+   folder to your PATH. The `README.txt` in the zip explains how.
+3. Open a new terminal and run `mywc doctor`.
+
+Smart App Control blocks unsigned programs, and nobody can predict which ones. Please don't
+turn it off just to try this preview: it protects the whole PC, and a signed version is
+planned.
 
 ## Usage
 
@@ -107,9 +125,7 @@ deals with this openly:
 
 ## Status
 
-Work on v0.1 is under way. The prototype stage before it tested Windows' security
-features, toolchain options and build times; its result is the toolchain build in this
-repository.
+v0.1 is the first version for others to try. Next is v1.0, which needs signed files.
 
 | Milestone | What it brings |
 |---|---|
@@ -157,10 +173,15 @@ resources/           files that mywc links into programs: UTF-8 manifest, consol
 packaging/           puts mywc and the toolchain together into the zip
 tests/               tests of the finished folder, with sample programs
 toolchain/           the GCC toolchain build: scripts, pinned sources, patches, tests
-.github/workflows/   CI: mywc (on every change and after a toolchain build) and the two
-                     toolchain builds (by hand)
+.github/workflows/   CI: mywc (on every change and after a toolchain build), and by hand
+                     the two toolchain builds and the release
 LICENSE              Apache License 2.0
 ```
+
+Releases are made by the `release` workflow, which is started by hand. It builds and tests
+the zip, adds the source code of everything in it and the checksums, and makes a draft. The
+draft is tested on a clean Windows 11 before it is published
+([how](toolchain/README.md#testing-a-release-candidate)).
 
 ## Contributing
 
@@ -179,6 +200,7 @@ The toolchain keeps its components' own licenses: GPL-3.0-or-later for GCC, binu
 gdb, make, gendef and genidl, LGPL-2.1-or-later for widl, PSF-2.0 for Python, and
 permissive licenses for the mingw-w64 headers and runtime. Their texts ship in the
 toolchain's `share/licenses` folder. Programs you compile are not bound by the GPL,
-thanks to the GCC Runtime Library Exception. They may contain winpthreads (mingw-w64's
-POSIX thread library), whose MIT-style license asks for its short notice to ship with
-the program; `mywc notices` will write that file for you.
+thanks to the GCC Runtime Library Exception. They do contain small parts of mingw-w64 (its C
+runtime and its thread library, winpthreads), whose permissive licenses ask for their
+notices to come along. If you share a program, put `NOTICES-for-your-programs.txt` from the
+My_W_Compilers folder next to it.

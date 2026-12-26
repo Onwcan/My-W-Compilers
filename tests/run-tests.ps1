@@ -148,6 +148,10 @@ $traces = @(foreach ($f in @($mywc) + @(Get-ChildItem "$Install\share" -Recurse 
         foreach ($t in @('runneradmin', 'D:\a\', 'D:/a/', $env:USERPROFILE)) { if (Test-HasText $f $t) { "$(Split-Path $f -Leaf): $t" } }
     })
 Add-Result 'no traces of the build machine' ($traces.Count -eq 0) "found: $($traces -join ', ')"
+$notices = Join-Path $Install 'NOTICES-for-your-programs.txt'
+$missing = @(foreach ($t in 'MinGW-w64 runtime licensing', 'David M. Gay', 'Lockless Inc.') { if (-not (Test-HasText $notices $t)) { $t } })
+if (-not (Test-HasText "$Install\share\licenses\rust-standard-library.html" 'Apache')) { $missing += "Rust's standard library" }
+Add-Result 'license notices' ($missing.Count -eq 0) "missing: $($missing -join ', ')"
 Test-Run 'help' (Invoke-Proc $mywc @('help')) 0 @('mywc run main.c')
 Test-Run 'gcc options pass through' (Invoke-Proc $mywc @('-dumpmachine')) 0 @('x86_64-w64-mingw32')
 

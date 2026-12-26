@@ -4,7 +4,8 @@
 
 .DESCRIPTION
   Runs on Windows, because it compiles the files in resources\ with the toolchain
-  itself. Works in Windows PowerShell 5.1 and PowerShell 7.
+  itself, and Rust, because mywc.exe contains parts of Rust's standard library, whose
+  notices go into the zip. Works in Windows PowerShell 5.1 and PowerShell 7.
 
 .PARAMETER Toolchain
   The mingw64 folder of a finished toolchain. It is moved, not copied.
@@ -57,6 +58,23 @@ try {
     Pop-Location
     $env:PATH = $oldPath
 }
+
+# Every program that users build contains parts of mingw-w64, whose licenses ask for their
+# notices to come along. As one file, it is easy to share.
+$mingw = "$root\toolchain\share\licenses\mingw-w64"
+$texts = @(foreach ($name in 'COPYING.MinGW-w64-runtime_COPYING.MinGW-w64-runtime.txt', 'winpthreads_COPYING') {
+        [IO.File]::ReadAllText("$mingw\$name").Replace("`r`n", "`n").Trim()
+    })
+$intro = "Programs built with My_W_Compilers contain parts of mingw-w64: its C runtime, and often`n" +
+    "its thread library, winpthreads. If you share such a program, put this file next to it."
+$line = "`n`n" + '-' * 78 + "`n`n"
+[IO.File]::WriteAllText("$root\NOTICES-for-your-programs.txt", ((@($intro) + $texts) -join $line).Replace("`n", "`r`n") + "`r`n")
+
+# The same for mywc.exe itself, with the list that comes with the Rust that built it.
+$rust = & rustc --print sysroot
+if ($LASTEXITCODE -ne 0) { throw 'rustc is needed for the notices of its standard library' }
+New-Item -ItemType Directory -Force "$root\share\licenses" | Out-Null
+Copy-Item "$rust\share\doc\rust\COPYRIGHT-library.html" "$root\share\licenses\rust-standard-library.html"
 
 $version = [regex]::Match((Get-Content "$repo\crates\mywc\Cargo.toml" -Raw), '(?m)^version = "([^"]+)"').Groups[1].Value
 $zip = Join-Path $Out "My_W_Compilers-$version-x64.zip"

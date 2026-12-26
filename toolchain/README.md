@@ -126,18 +126,28 @@ The CI runners are Windows Server machines with many developer tools installed. 
 release candidate also has to pass on a clean Windows 11, where anything we forgot to
 include would be missing:
 
-1. Start a fresh Windows 11 x64 (Windows Sandbox or a new virtual machine) with its
-   default security settings. Install nothing.
-2. Copy the toolchain zip and the `toolchain/test` folder to it, and unpack the zip.
+1. Start a fresh Windows 11 x64, for example a new virtual machine, with its default
+   security settings. Install nothing.
+2. Copy the zip of the draft release and this repository's `tests` and `toolchain/test`
+   folders to it.
 3. Run the tests in the PowerShell that comes with Windows:
 
    ```powershell
-   powershell -ExecutionPolicy RemoteSigned -File test\run-tests.ps1 -Toolchain C:\t\mingw64 -Work C:\t\work -CleanPC
+   powershell -ExecutionPolicy RemoteSigned -File tests\test-release.ps1 -Zip My_W_Compilers-0.1.0-x64.zip -Out C:\t
    ```
 
-`-CleanPC` makes the run fail if the PC isn't clean: other compilers, MSYS2, Cygwin, a
-WSL distribution, Python, Git or the Visual C++ runtime. Smart App Control stays as it
-is. Where it is on, it blocks unsigned builds, so the release candidate must be signed.
+This runs the toolchain tests with `-CleanPC` and the `mywc` tests, and writes the outcome
+to `C:\t\result.txt`. `-CleanPC` makes the run fail if the PC isn't clean: other compilers,
+MSYS2, Cygwin, a WSL distribution, Python, Git or the Visual C++ runtime.
+
+Smart App Control stays as it is. Where it is on, which includes Windows Sandbox on such a
+PC, it blocks unsigned builds, and only a signed release candidate can be tested.
+
+To test a toolchain zip without `mywc`:
+
+```powershell
+powershell -ExecutionPolicy RemoteSigned -File test\run-tests.ps1 -Toolchain C:\t\mingw64 -Work C:\t\work -CleanPC
+```
 
 ## Not done yet
 
