@@ -1,4 +1,4 @@
-# The same as mywc.specs without the UTF-8 console hook, for --mywc-no-utf8.
+# The same as mywc.specs without the code that runs before main(), for --mywc-no-utf8.
 *endfile:
 %{mdaz-ftz:crtfastmath.o%s;Ofast|ffast-math|funsafe-math-optimizations:%{!shared:%{!mno-daz-ftz:crtfastmath.o%s}}} %{!shared:default-manifest.o%s} %{fvtable-verify=none:%s; fvtable-verify=preinit:vtv_end.o%s; fvtable-verify=std:vtv_end.o%s} crtend.o%s
 

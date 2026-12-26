@@ -6,8 +6,8 @@ pub fn exit_code(code: i32) -> Option<&'static str> {
     Some(match code as u32 {
         0xC000_0005 => {
             "it used memory that isn't its own (access violation, a \"segmentation fault\" on \
-             Linux). Typical causes: a null or dangling pointer, or an index past the end of \
-             an array."
+             Linux). Typical causes: a null or dangling pointer, an index past the end of an \
+             array, or sometimes recursion that never ends."
         }
         0xC000_00FD => {
             "it ran out of stack (stack overflow). Typical causes: recursion that never ends, \

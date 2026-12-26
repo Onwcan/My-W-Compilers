@@ -137,6 +137,10 @@ function Set-Source([string] $File, [string] $Text) {
     [IO.File]::SetLastWriteTime($path, (Get-Date).AddSeconds(-10))
 }
 
+# Some results depend on the processor, and on GitHub it isn't always the same one.
+$pc = "$((Get-CimInstance Win32_Processor | Select-Object -First 1).Name.Trim()), Windows $([Environment]::OSVersion.Version)"
+Write-Host "PC: $pc"
+
 # Changes only the time of the source files, so that a build right after copying is cached.
 Get-ChildItem $Work -File | ForEach-Object { $_.LastWriteTime = (Get-Date).AddMinutes(-5) }
 
@@ -287,6 +291,9 @@ Test-Run 'run: divide by zero' (Invoke-Proc $mywc @('run', 'crash.c', '--', 'div
 $r = Invoke-Proc $mywc @('run', 'crash.c', '--', 'abort')
 Add-Result 'run: abort' ($r.Exit -ne 0 -and $r.Out.Contains('before')) (Format-Run $r)
 Test-Run 'run: stack overflow' (Invoke-Proc $mywc @('run', '--debug', '--mywc-stack=1M', 'stack.c')) ([int]0xC00000FD) @() @('stack overflow')
+# How much stack Windows needs to report this depends on the PC. Without our reserve
+# (mywc-utf8.c), this one ends with an access violation on every PC.
+Test-Run 'run: stack overflow, large report' (Invoke-Proc $mywc @('run', '--debug', '--mywc-stack=1M', 'overflow.c')) ([int]0xC00000FD) @() @('stack overflow')
 
 Test-Run 'run: missing file' (Invoke-Proc $mywc @('run', 'hello.c', 'word')) 1 @() @('there is no file word', '--')
 Test-Run 'run: -o is refused' (Invoke-Proc $mywc @('run', 'hello.c', '-o', 'x')) 1 @() @('takes no -o')
@@ -391,7 +398,7 @@ $failed = @($results | Where-Object { -not $_.Pass })
 $total = "$($results.Count - $failed.Count) of $($results.Count) tests passed"
 Write-Host "`n$total"
 if ($Summary) {
-    $lines = @("### mywc: $total", '', '| Test | Result | Detail |', '|---|---|---|') + ($results | ForEach-Object {
+    $lines = @("### mywc: $total", '', "PC: $pc", '', '| Test | Result | Detail |', '|---|---|---|') + ($results | ForEach-Object {
             "| $($_.Test) | $(if ($_.Pass) { 'pass' } else { '**FAIL**' }) | $($_.Detail -replace '\|', '\|') |" })
     [IO.File]::AppendAllText($Summary, ($lines -join "`n") + "`n")
 }
