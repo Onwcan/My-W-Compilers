@@ -392,6 +392,54 @@ Remove-Item (Join-Path $settings 'tasks.json') -ErrorAction SilentlyContinue
 Test-Run 'init vscode: other settings stay' (Invoke-Proc $mywc @('init', 'vscode')) 1 @() @('launch.json')
 Add-Result 'init vscode: and nothing is written' ([IO.File]::ReadAllText((Join-Path $settings 'launch.json')) -eq '{}' -and -not (Test-Path (Join-Path $settings 'tasks.json'))) $settings
 
+# --- New versions -------------------------------------------------------------
+# With a server on this PC in GitHub's place. A real update is in test-setup.ps1.
+if ($PackageFamily) {
+    Test-Run 'update: the Store does it' (Invoke-Proc $mywc @('update')) 0 @('comes from the Microsoft Store')
+} else {
+    $state = Join-Path $env:LOCALAPPDATA 'My_W_Compilers'
+    $fake = (New-Item -ItemType Directory "$Work\fake GitHub").FullName
+    $server = Start-Process powershell -ArgumentList "-NoProfile -ExecutionPolicy Bypass -File `"$PSScriptRoot\update-server.ps1`" -Folder `"$fake`"" -WindowStyle Hidden -PassThru
+    try {
+        for ($i = 0; -not (Test-Path "$fake\port.txt") -and $i -lt 300; $i++) { Start-Sleep -Milliseconds 100 }
+        function Set-Release([string] $Tag) { [IO.File]::WriteAllText("$fake\releases.json", "[{`"tag_name`":`"$Tag`",`"draft`":false,`"prerelease`":false,`"assets`":[]}]") }
+        function Get-RequestCount { [regex]::Matches([IO.File]::ReadAllText("$fake\requests.txt"), '(?m)^GET ').Count }
+        function Set-LongAgo { Get-Item "$state\update-check" -ErrorAction SilentlyContinue | ForEach-Object { $_.LastWriteTime = (Get-Date).AddDays(-2) } }
+        $run = { Invoke-Proc $mywc @('run', 'hello.c') }
+        Set-Release 'v99.0.0'
+        $r = & $run
+        Add-Result 'new version: nothing in captured output' ($r.Err -notmatch 'GitHub' -and -not (Test-Path "$state\update-check")) (Format-Run $r)
+        # This also makes mywc act as in a terminal.
+        $env:MYWC_TEST_SERVER = [IO.File]::ReadAllText("$fake\port.txt")
+        $r = & $run
+        Add-Result 'new version: explained before the first question' ($r.Err.Contains('mywc update off') -and (Get-RequestCount) -eq 0) (Format-Run $r)
+        Set-LongAgo
+        $r = & $run
+        for ($i = 0; -not (Test-Path "$state\releases.json") -and $i -lt 200; $i++) { Start-Sleep -Milliseconds 100 }
+        Start-Sleep -Milliseconds 500
+        $sent = [IO.File]::ReadAllText("$fake\requests.txt").Trim() -replace '127\.0\.0\.1:\d+', 'SERVER' -replace "`n", '|'
+        Add-Result 'new version: asks in the background' ((Get-RequestCount) -eq 1 -and -not $r.Err.Contains('99.0.0')) (Format-Run $r)
+        Add-Result 'new version: sends only what PRIVACY.md says' ($sent -ceq 'GET /repos/Onwcan/My-W-Compilers/releases?per_page=20 HTTP/1.1|Host: SERVER|User-Agent: mywc|Accept: */*') $sent
+        $r = & $run
+        $again = & $run
+        Add-Result 'new version: told once' ($r.Err.Contains('version 99.0.0 is out') -and -not $again.Err.Contains('99.0.0') -and (Get-RequestCount) -eq 1) "$(Format-Run $r) / $(Format-Run $again)"
+        $off = Invoke-Proc $mywc @('update', 'off')
+        Set-LongAgo
+        $null = & $run
+        Start-Sleep -Milliseconds 500
+        $on = Invoke-Proc $mywc @('update', 'on')
+        Add-Result 'update off and on' ($off.Exit -eq 0 -and $on.Exit -eq 0 -and (Get-RequestCount) -eq 1 -and -not (Test-Path "$state\update-check-off")) "$(Format-Run $off) / $(Format-Run $on)"
+        Test-Run 'update: the zip shows the address' (Invoke-Proc $mywc @('update')) 0 @('comes from the zip', 'https://github.com/Onwcan/My-W-Compilers/releases/tag/v99.0.0')
+        Set-Release 'v0.0.1'
+        Test-Run 'update: nothing newer' (Invoke-Proc $mywc @('update')) 0 @('is the newest version')
+        $env:MYWC_TEST_SERVER = '9' # nobody answers there
+        Test-Run 'update: no connection' (Invoke-Proc $mywc @('update')) 1 @() @('nothing was changed', 'releases')
+    } finally {
+        if (-not $server.HasExited) { $server.Kill() }
+        Remove-Item Env:MYWC_TEST_SERVER -ErrorAction SilentlyContinue
+    }
+}
+
 # --- License notices ----------------------------------------------------------
 $file = Join-Path $Work 'THIRD-PARTY-NOTICES.txt'
 Test-Run 'notices' (Invoke-Proc $mywc @('notices')) 0 @('THIRD-PARTY-NOTICES.txt')

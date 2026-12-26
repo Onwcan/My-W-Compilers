@@ -114,7 +114,20 @@ Control, Microsoft Defender and Dev Drive) and explains what it finds.
 If you build a server, Windows Firewall asks about it when it starts for the first time.
 Cancel is fine when only your own PC connects to it. `mywc` never changes the firewall.
 
-`mywc gdb`, `mywc init vscode` and `mywc notices` are new and come with the next version.
+`mywc gdb`, `mywc init vscode`, `mywc notices` and `mywc update` are new and come with the next
+version.
+
+### Updates
+
+`mywc update` downloads the installer of the newest version, checks it against the SHA-256 that
+GitHub gives for it, and starts it. It never closes your programs: if `mywc` is still running
+somewhere, the installer asks you to close it. A copy from the zip isn't replaced; `mywc
+update` shows the address of the new version then.
+
+Once a day, `mywc` asks GitHub whether there is a new version, and tells you in one line. It
+installs nothing by itself and sends nothing about you or your programs. `mywc update off`
+turns this off, and so does a checkbox in the installer. [PRIVACY.md](PRIVACY.md) has the
+details.
 
 ### VS Code
 
@@ -217,6 +230,7 @@ tests/               tests of the finished folder, with sample programs; in vsco
 toolchain/           the GCC toolchain build: scripts, pinned sources, patches, tests
 .github/workflows/   CI: mywc (on every change and after a toolchain build), and by hand
                      the two toolchain builds and the release
+PRIVACY.md           what mywc sends over the internet, and how to turn it off
 LICENSE              Apache License 2.0
 ```
 

@@ -5,7 +5,7 @@ use std::process::Command;
 
 use crate::toolchain::Toolchain;
 use crate::win::{self, DevDrive, SmartAppControl};
-use crate::{cache, run};
+use crate::{cache, run, update};
 
 /// Prints the results and counts the problems.
 struct Report {
@@ -86,6 +86,16 @@ pub fn doctor() -> i32 {
             bytes as f64 / f64::from(1 << 20),
             root.display()
         ));
+    }
+    match update::looks_by_itself() {
+        Some(true) => report.note(
+            "Once a day, mywc asks GitHub whether there is a new version. It only tells you.\n     \
+             Turn this off with: mywc update off",
+        ),
+        Some(false) => report.note(
+            "mywc doesn't look for new versions by itself. Turn this on with: mywc update on",
+        ),
+        None => {}
     }
     match report.problems {
         0 => println!("\nNo problems found."),

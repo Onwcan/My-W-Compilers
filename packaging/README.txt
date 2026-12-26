@@ -29,7 +29,18 @@ Use
      mywc gdb main.exe          find bugs with gdb; build with -g first
      mywc init vscode           set up a project folder for VS Code
      mywc notices               write the license notices to share with a program
+     mywc update                install the newest version
      mywc help                  all commands and options
+
+New versions
+------------
+Once a day, mywc asks GitHub whether there is a new version, and tells you in one line. It
+installs nothing by itself, and it sends nothing about you, your PC or your programs. To turn
+this off, run "mywc update off". Details:
+https://github.com/Onwcan/My-W-Compilers/blob/main/PRIVACY.md
+
+"mywc update" installs the new version if you used the installer. With the zip, it shows you
+where the new one is.
 
 This preview is not signed
 --------------------------

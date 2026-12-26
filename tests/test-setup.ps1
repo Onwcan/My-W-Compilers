@@ -1,11 +1,12 @@
 <#
 .SYNOPSIS
-  Tests the installer and the zip's install.ps1: install, upgrade, uninstall and PATH.
+  Tests the installer, "mywc update" and the zip's install.ps1: install, upgrade, uninstall
+  and PATH.
 
 .DESCRIPTION
   Made for CI: it installs My_W_Compilers for the current user, changes the user's PATH, and
-  puts both back at the end. It stops if My_W_Compilers is installed already. No window opens.
-  Exits with 1 if a test fails. Works in Windows PowerShell 5.1 and PowerShell 7.
+  puts both back at the end. It stops if My_W_Compilers is installed already. Only
+  "mywc update" opens a window, which shows its progress. Exits with 1 if a test fails. Works in Windows PowerShell 5.1 and PowerShell 7.
 
 .PARAMETER Setup
   My_W_Compilers-<version>-x64-setup.exe.
@@ -83,6 +84,7 @@ function Get-Files([string] $Root) {
     $files
 }
 
+$server = $null
 $before = Get-UserPath
 $beforeText = $environment.GetValue('Path', '', 'DoNotExpandEnvironmentNames')
 $beforeKind = if ($before -ne '(none)') { [string] $environment.GetValueKind('Path') } else { 'String' }
@@ -159,10 +161,61 @@ try {
         (Get-FileHash "$installed\README.txt").Hash -eq (Get-FileHash "$Folder\README.txt").Hash) "$($r.Text); $($here.Count) files"
     Add-Result 'upgrade: old files are gone' (-not (Test-Path (Split-Path "$installed\$old")) -and (Test-Path "$installed\toolchain\lib")) $old
     Test-UserPath 'PATH: gcc too' "ExpandString: $tools;$bin;$own"
+    $off = "$kept\update-check-off"
+    Add-Result 'the checkbox for new versions, not ticked' (Test-Path $off) $off
     $text = Invoke-NewTerminal 'gcc -dumpversion && make --version && g++ -dumpmachine'
     Add-Result 'a new terminal knows gcc, g++ and make' ($text -match '^\d+\.\d+\.\d+ GNU Make' -and $text.Contains('x86_64-w64-mingw32')) $text
     $r = Invoke-Setup $Setup 'again.log'
     Test-UserPath 'installing again keeps the choice' "ExpandString: $tools;$bin;$own"
+
+    # --- mywc update ----------------------------------------------------------
+    # With a server on this PC in GitHub's place. The "new" version is this installer again.
+    $fake = (New-Item -ItemType Directory "$Work\fake GitHub").FullName
+    Copy-Item $Setup "$fake\setup.exe"
+    $list = '[{"tag_name":"v99.0.0","draft":false,"prerelease":false,"assets":[{"name":"My_W_Compilers-99.0.0-x64-setup.exe","digest":"sha256:HASH"}]}]'
+    [IO.File]::WriteAllText("$fake\releases.json", $list.Replace('HASH', '0' * 64))
+    $server = Start-Process powershell -ArgumentList "-NoProfile -ExecutionPolicy Bypass -File `"$PSScriptRoot\update-server.ps1`" -Folder `"$fake`"" -WindowStyle Hidden -PassThru
+    for ($i = 0; -not (Test-Path "$fake\port.txt") -and $i -lt 300; $i++) { Start-Sleep -Milliseconds 100 }
+    $env:MYWC_TEST_SERVER = [IO.File]::ReadAllText("$fake\port.txt")
+    [IO.File]::WriteAllText("$installed\README.txt", 'old text')
+    $new = "$kept\update\My_W_Compilers-99.0.0-x64-setup.exe"
+    $text = Invoke-NewTerminal 'mywc update'
+    Add-Result 'update: refuses a wrong file' ($text.Contains('SHA-256') -and -not (Test-Path $new) -and [IO.File]::ReadAllText("$installed\README.txt") -eq 'old text') $text
+
+    [IO.File]::WriteAllText("$fake\releases.json", $list.Replace('HASH', (Get-FileHash $Setup).Hash.ToLower()))
+    # A program under "mywc run" that waits for input: the installer must not touch anything.
+    Copy-Item "$PSScriptRoot\src\args.c" $Work
+    $info = New-Object Diagnostics.ProcessStartInfo "$bin\mywc.exe", "run `"$Work\args.c`""
+    $info.UseShellExecute = $false
+    $info.CreateNoWindow = $true
+    $info.RedirectStandardInput = $true
+    $busy = [Diagnostics.Process]::Start($info)
+    for ($i = 0; -not (Get-Process args -ErrorAction SilentlyContinue) -and $i -lt 300; $i++) { Start-Sleep -Milliseconds 100 }
+    $r = Invoke-Setup $Setup 'busy.log'
+    $alive = -not $busy.HasExited
+    $busy.StandardInput.WriteLine('go on')
+    $busy.StandardInput.Close()
+    $busy.WaitForExit()
+    Add-Result 'the installer waits for a running mywc' ($r.Exit -ne 0 -and $alive -and $busy.ExitCode -eq 42 -and [IO.File]::ReadAllText("$installed\README.txt") -eq 'old text') "$($r.Text); alive: $alive, then exit $($busy.ExitCode)"
+
+    $clock = [Diagnostics.Stopwatch]::StartNew()
+    $text = Invoke-NewTerminal 'mywc update'
+    $told = [int] $clock.Elapsed.TotalSeconds
+    $mark = "$(Get-Content $new -Stream Zone.Identifier -ErrorAction SilentlyContinue)"
+    $log = "$kept\update\setup.log"
+    $setups = { @(Get-Process 'My_W_Compilers-99.0.0-x64-setup*' -ErrorAction SilentlyContinue) }
+    while ((& $setups) -and $clock.Elapsed.TotalSeconds -lt 180) { Start-Sleep -Milliseconds 200 }
+    & $setups | Stop-Process -Force
+    $end = @(Get-Content $log -ErrorAction SilentlyContinue | Where-Object { $_ -match 'Installation process succeeded|Setup exit code|Message box' }) -join ' '
+    Copy-Item $log "$Work\update.log" -ErrorAction SilentlyContinue
+    Add-Result 'update' ($text.Contains('runs in its own window now') -and $end -match 'succeeded' -and $end -notmatch 'Message box' -and
+        (Get-FileHash "$installed\README.txt").Hash -eq (Get-FileHash "$Folder\README.txt").Hash) "$text; told after $told s, done after $([int] $clock.Elapsed.TotalSeconds) s: $end"
+    Add-Result 'update: marked as a download' ($mark.Contains('ZoneId=3')) $mark
+    Test-UserPath 'update: PATH stays' "ExpandString: $tools;$bin;$own"
+    Add-Result 'update: the choice about new versions stays' (Test-Path $off) $off
+    Remove-Item Env:MYWC_TEST_SERVER
+    $r = Invoke-Setup $Setup 'updates.log' '/TASKS=updates'
+    Add-Result 'the checkbox for new versions, ticked' ($r.Exit -eq 0 -and -not (Test-Path $off) -and (Test-Path "$kept\update-check")) $r.Text
 
     # --- Uninstall ------------------------------------------------------------
     Remove-Item "$installed\toolchain\include\my own.h"
@@ -175,6 +228,8 @@ try {
 } catch {
     Add-Result 'the test itself' $false "$_ $($_.ScriptStackTrace)"
 } finally {
+    if ($server -and -not $server.HasExited) { $server.Kill() }
+    Remove-Item Env:MYWC_TEST_SERVER -ErrorAction SilentlyContinue
     if (Test-Path "$installed\unins000.exe") { $null = Invoke-Setup "$installed\unins000.exe" 'cleanup.log' }
     Set-UserPath $beforeText $beforeKind
 }

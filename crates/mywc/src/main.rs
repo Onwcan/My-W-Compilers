@@ -5,10 +5,13 @@ mod cache;
 mod doctor;
 mod explain;
 mod init;
+mod json;
 mod notices;
 mod pe;
 mod run;
+mod sha256;
 mod toolchain;
+mod update;
 mod win;
 
 use std::ffi::{OsStr, OsString};
@@ -29,6 +32,8 @@ Build and run C and C++ programs with GCC.
   mywc init vscode              set up this folder for VS Code
   mywc doctor                   check the setup and explain problems
   mywc cache clean              delete the programs that run has kept
+  mywc update                   install the newest version
+  mywc update off               don't look for new versions by itself (or on)
   mywc notices                  write the license notices to share with a program
   mywc help                     this text
 
@@ -46,9 +51,13 @@ Options for every build:
 ";
 
 fn main() {
-    // The shell and the program that we start handle Ctrl+C.
-    win::leave_ctrl_c_to_program();
     let args: Vec<OsString> = std::env::args_os().skip(1).collect();
+    // An update replaces this program, and Ctrl+C has to stop its download.
+    if args.first().is_none_or(|a| a != "update") {
+        // The shell and the program that we start handle Ctrl+C.
+        win::leave_ctrl_c_to_program();
+        win::tell_installer_that_we_run();
+    }
     let code = dispatch(command_language(), args).unwrap_or_else(|message| {
         eprintln!("mywc: {message}");
         1
@@ -82,7 +91,11 @@ fn dispatch(command: Language, mut args: Vec<OsString>) -> Result<i32> {
             print!("{HELP}");
             Ok(0)
         }
-        Some("run") => run::run(command, args.split_off(1)),
+        Some("run") => {
+            let code = run::run(command, args.split_off(1))?;
+            update::notice();
+            Ok(code)
+        }
         Some("gdb") => Toolchain::find()?.debug(&args[1..], false),
         // VS Code starts its debugger with this option (vscode/launch.json). gcc has none
         // of that name.
@@ -97,7 +110,12 @@ fn dispatch(command: Language, mut args: Vec<OsString>) -> Result<i32> {
         }
         Some("cache") => clean_cache(&args[1..]),
         Some("notices") => notices::notices(args.len() - 1),
-        _ => compile(command, args),
+        Some("update") => update::update(&args[1..]),
+        _ => {
+            let code = compile(command, args)?;
+            update::notice();
+            Ok(code)
+        }
     }
 }
 

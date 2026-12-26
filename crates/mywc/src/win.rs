@@ -1,10 +1,11 @@
 //! The few Windows functions that the standard library doesn't offer.
 
-use std::ffi::{c_void, OsStr};
+use std::ffi::{c_void, OsStr, OsString};
+use std::io;
 use std::os::windows::ffi::OsStrExt;
 use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
 use std::os::windows::io::AsRawHandle;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Child;
 use std::time::Duration;
 
@@ -24,6 +25,7 @@ const TRUSTED_VOLUME: u32 = 0x4000;
 const JOB_EXTENDED_LIMITS: i32 = 9;
 const JOB_SILENT_BREAKAWAY_OK: u32 = 0x1000;
 const JOB_KILL_ON_CLOSE: u32 = 0x2000;
+const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
 #[repr(C)]
 #[derive(Default)]
@@ -58,8 +60,38 @@ struct VolumeState {
     reserved: u32,
 }
 
+/// `STARTUPINFOW`; only the size is used.
+#[repr(C)]
+#[derive(Default)]
+struct StartupInfo {
+    size: u32,
+    rest: [usize; 12],
+}
+
+/// `PROCESS_INFORMATION`
+#[repr(C)]
+struct ProcessInfo {
+    process: *mut c_void,
+    thread: *mut c_void,
+    ids: [u32; 2],
+}
+
 #[link(name = "kernel32")]
 extern "system" {
+    fn CreateMutexW(attributes: *const c_void, owned: i32, name: *const u16) -> *mut c_void;
+    fn CloseHandle(handle: *mut c_void) -> i32;
+    fn CreateProcessW(
+        program: *const u16,
+        command_line: *mut u16,
+        process_attributes: *const c_void,
+        thread_attributes: *const c_void,
+        inherit_handles: i32,
+        flags: u32,
+        environment: *const c_void,
+        folder: *const u16,
+        startup: *const StartupInfo,
+        process: *mut ProcessInfo,
+    ) -> i32;
     fn GetConsoleProcessList(list: *mut u32, len: u32) -> u32;
     fn DeviceIoControl(
         device: *mut c_void,
@@ -195,6 +227,71 @@ pub fn end_with_us(child: &Child) {
     }
 }
 
+/// The installer waits until no mywc is running. It looks for this name (`AppMutex` in
+/// packaging/setup/setup.iss).
+pub fn tell_installer_that_we_run() {
+    let name = wide("My_W_Compilers_Running");
+    // SAFETY: the name ends with a zero. The handle stays open on purpose: Windows closes it
+    // when mywc ends.
+    unsafe { CreateMutexW(std::ptr::null(), 0, name.as_ptr()) };
+}
+
+/// A program that is part of Windows.
+pub fn system_program(name: &str) -> PathBuf {
+    let windows = std::env::var_os("SystemRoot").unwrap_or_else(|| r"C:\Windows".into());
+    PathBuf::from(windows).join("System32").join(name)
+}
+
+/// Starts a program that goes on without mywc. It gets none of our handles: a script that
+/// reads mywc's output would otherwise wait for this program too. If it is a console
+/// program, nobody sees its window.
+pub fn start_apart(program: &Path, args: &[OsString]) -> io::Result<()> {
+    let mut line = OsString::new();
+    for part in [program.as_os_str()].into_iter().chain(args.iter().map(OsString::as_os_str)) {
+        // No part has quotation marks in it or ends with a backslash.
+        line.push("\"");
+        line.push(part);
+        line.push("\" ");
+    }
+    let program: Vec<u16> = program.as_os_str().encode_wide().chain([0]).collect();
+    let mut line: Vec<u16> = line.encode_wide().chain([0]).collect();
+    let size = std::mem::size_of::<StartupInfo>() as u32;
+    let startup = StartupInfo { size, ..StartupInfo::default() };
+    let mut started =
+        ProcessInfo { process: std::ptr::null_mut(), thread: std::ptr::null_mut(), ids: [0; 2] };
+    // SAFETY: the texts end with a zero, `line` may be changed, `startup` has the size that it
+    // names, and `started` has room for the answer. Both handles are closed exactly once.
+    unsafe {
+        let ok = CreateProcessW(
+            program.as_ptr(),
+            line.as_mut_ptr(),
+            std::ptr::null(),
+            std::ptr::null(),
+            0,
+            CREATE_NO_WINDOW,
+            std::ptr::null(),
+            std::ptr::null(),
+            &startup,
+            &mut started,
+        );
+        if ok == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        CloseHandle(started.thread);
+        CloseHandle(started.process);
+    }
+    Ok(())
+}
+
+/// Marks a file as coming from the internet, as browsers do, so that Windows treats it like
+/// every other download.
+pub fn mark_as_download(file: &Path, page: &str) {
+    let mut mark = file.as_os_str().to_owned();
+    mark.push(":Zone.Identifier");
+    // Drives without NTFS can't store it.
+    let _ = std::fs::write(mark, format!("[ZoneTransfer]\r\nZoneId=3\r\nHostUrl={page}\r\n"));
+}
+
 /// CPU time and peak memory (bytes) of a finished program.
 pub fn usage(child: &Child) -> Option<(Duration, usize)> {
     let handle = child.as_raw_handle();
@@ -323,5 +420,7 @@ mod tests {
         assert_eq!(std::mem::size_of::<JobLimits>(), 144);
         assert_eq!(std::mem::size_of::<ProcessMemoryCounters>(), 72);
         assert_eq!(std::mem::size_of::<VolumeState>(), 16);
+        assert_eq!(std::mem::size_of::<StartupInfo>(), 104);
+        assert_eq!(std::mem::size_of::<ProcessInfo>(), 24);
     }
 }

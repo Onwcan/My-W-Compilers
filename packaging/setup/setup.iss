@@ -23,6 +23,9 @@ DefaultDirName={userpf}\{#Name}
 DisableProgramGroupPage=yes
 UninstallDisplayName={#Name}
 SetupMutex={#Name}_Setup
+; mywc has this name while it runs. Setup asks the user to close it, instead of replacing
+; half of the files.
+AppMutex={#Name}_Running
 ChangesEnvironment=yes
 WizardStyle=modern dynamic
 #ifdef Fast
@@ -32,13 +35,19 @@ Compression=lzma2/ultra64
 #endif
 SolidCompression=yes
 OutputDir={#Out}
+; "mywc update" looks for this name (crates/mywc/src/update.rs).
 OutputBaseFilename={#Name}-{#Version}-x64-setup
 
 [Messages]
+; Setup uses this text for a second Setup too.
+SetupAppRunningError=%1 is still running, or a program that it started.%n%nPlease close it, then click OK to continue, or Cancel to exit.
+UninstallAppRunningError=%1 is still running, or a program that it started.%n%nPlease close it, then click OK to continue, or Cancel to exit.
 FinishedLabelNoIcons=[name] is installed.%n%nTerminals and editors that are open now don't know the new commands yet, so open a new one. Then try:%n%n    mywc run main.c
 
 [Tasks]
 Name: gcc; Description: "Put gcc, g++, gdb and make on PATH too (the whole toolchain)"; GroupDescription: "The commands mywc and mywcpp work in every folder. They need nothing else. Optional:"; Flags: unchecked
+; The same as PRIVACY.md says.
+Name: updates; Description: "Once a day, ask GitHub whether there is a new version"; GroupDescription: "Updates. mywc only tells you about a new version. GitHub sees your internet address, as with every web page. mywc sends nothing about you, your PC or your programs."
 
 [Files]
 ; install.ps1 is for the zip: it does what this installer does with PATH.
@@ -147,6 +156,25 @@ begin
   end;
 end;
 
+{ "mywc update off" and "on" write and delete the same file. Without pages, nobody has chosen
+  anything, so it stays as it is. }
+procedure SetUpdateCheck;
+var
+  Folder: string;
+begin
+  if WizardSilent and (ExpandConstant('{param:TASKS|-}{param:MERGETASKS|-}') = '--') then
+    exit;
+  Folder := ExpandConstant('{localappdata}\{#Name}');
+  ForceDirectories(Folder);
+  if WizardIsTaskSelected('updates') then begin
+    DeleteFile(Folder + '\update-check-off');
+    { mywc doesn't need to explain it again. }
+    if not FileExists(Folder + '\update-check') then
+      SaveStringToFile(Folder + '\update-check', '', False);
+  end else
+    SaveStringToFile(Folder + '\update-check-off', '', False);
+end;
+
 procedure CurStepChanged(CurStep: TSetupStep);
 var
   FileList: string;
@@ -160,6 +188,7 @@ begin
     DeleteOldFiles;
     SetOnPath(ExpandConstant('{app}\toolchain\bin'), WizardIsTaskSelected('gcc'));
     SetOnPath(ExpandConstant('{app}\bin'), True);
+    SetUpdateCheck;
     { For "mywc doctor" on the last page, which starts with the environment of this program. }
     SetEnvironmentVariable('PATH', ExpandConstant('{app}\bin;') + GetEnv('PATH'));
   end;
