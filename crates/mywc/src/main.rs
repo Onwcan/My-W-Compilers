@@ -80,10 +80,12 @@ fn dispatch(command: Language, mut args: Vec<OsString>) -> Result<i32> {
             Ok(0)
         }
         Some("run") => run::run(command, args.split_off(1)),
-        Some("gdb") => Toolchain::find()?.debug(&args[1..]),
+        Some("gdb") => Toolchain::find()?.debug(&args[1..], false),
         // VS Code starts its debugger with this option (vscode/launch.json). gcc has none
         // of that name.
-        Some(option) if option.starts_with("--interpreter=") => Toolchain::find()?.debug(&args),
+        Some(option) if option.starts_with("--interpreter=") => {
+            Toolchain::find()?.debug(&args, true)
+        }
         Some("init") => init::init(&args[1..]),
         Some("doctor") => Ok(doctor::doctor()),
         Some("cache") => clean_cache(&args[1..]),

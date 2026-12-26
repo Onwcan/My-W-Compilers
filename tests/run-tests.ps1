@@ -373,6 +373,11 @@ try {
     $shown = 'std::vector of length 3, capacity 3 = {1, 2, 3}'
     Test-Run 'gdb' (Invoke-Proc $mywc (@('gdb') + $gdb)) 0 @("`$1 = $shown")
     Test-Run 'VS Code: the debugger' (Invoke-Proc (Join-Path (Split-Path $mywc) $debug.miDebuggerPath) (@('--interpreter=mi') + $gdb)) 0 @('=breakpoint-created', $shown)
+    # VS Code adds these three redirections to the program's own arguments.
+    $c = Invoke-Proc $mywc @('-g', 'console.c', '-o', 'console.exe')
+    $r = Invoke-Proc $mywc @('--interpreter=mi', '-nh', '-batch', '-ex', 'set args one "two words" 2>CON 1>CON <CON', '-ex', 'run', 'console.exe')
+    $text = Get-Content (Join-Path $Work 'console.txt') -ErrorAction SilentlyContinue
+    Add-Result 'VS Code: a full console while debugging' ($text -eq 'input 1, output 1, errors 1, arguments 2, last two words') "$text; compiler: $(Format-Run $c); gdb: $(Format-Run $r)"
     $run = (Read-Settings 'tasks.json' 'hello.cpp').tasks[1]
     Test-Run 'VS Code: the run task' (Invoke-Proc $mywc $run.args) 0 @('hello from C++')
     $names = "$((Read-Settings 'c_cpp_properties.json' '').configurations[0].compilerPath) $((Read-Settings 'extensions.json' '').recommendations)"

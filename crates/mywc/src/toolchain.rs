@@ -10,6 +10,9 @@ use crate::{explain, pe, win};
 
 const TARGET: &str = "x86_64-w64-mingw32";
 
+/// Gives a program that VS Code debugs a full console.
+const GDB_CONSOLE: &str = include_str!("vscode/gdb_console.py");
+
 /// Exit code of a program that Smart App Control stopped because of one of its DLLs.
 const DLL_BLOCKED: i32 = 0xC0E9_0002_u32 as i32;
 
@@ -88,10 +91,14 @@ impl Toolchain {
         Ok(code)
     }
 
-    /// Runs gdb and returns its exit code.
-    pub fn debug(&self, args: &[OsString]) -> Result<i32> {
+    /// Runs gdb and returns its exit code. `editor`: VS Code starts it, not a person.
+    pub fn debug(&self, args: &[OsString], editor: bool) -> Result<i32> {
         let gdb = self.bin().join("gdb.exe");
-        let mut child = Command::new(&gdb).args(args).spawn().map_err(|e| cant_start(&gdb, &e))?;
+        let mut command = Command::new(&gdb);
+        if editor {
+            command.arg("-iex").arg(format!("python exec(r'''{GDB_CONSOLE}''')"));
+        }
+        let mut child = command.args(args).spawn().map_err(|e| cant_start(&gdb, &e))?;
         win::end_with_us(&child);
         let status = child.wait().map_err(|e| format!("lost the running gdb: {e}"))?;
         Ok(status.code().unwrap_or(1))
