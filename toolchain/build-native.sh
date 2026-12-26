@@ -24,8 +24,8 @@ parse_args "$@"
 # config.guess would report the MSYS environment, not Windows, so every
 # component gets build and host spelled out.
 HOSTOPTS=(--build="$TARGET" --host="$TARGET")
-DEPS=$WORK/host-deps    # GMP, MPFR, MPC and ISL for GCC
-GDB_DEPS=$WORK/gdb-deps # GMP and MPFR for gdb, built with the new GCC
+DEPS=$WORK/host-deps    # GMP, MPFR, MPC, ISL and libiconv for GCC
+GDB_DEPS=$WORK/gdb-deps # GMP, MPFR and libiconv for gdb, built with the new GCC
 TC=$OUT$PREFIX          # the toolchain being installed (moved to OUT/mingw64 at the end)
 BUILD_PYTHON=$WORK/build-python/python.exe # used only during the build
 
@@ -47,8 +47,9 @@ HOST_MANIFEST_LDFLAGS=$(manifest_ldflags "$(winpath "$WORK")")
 export MSYS2_ARG_CONV_EXCL='-D'
 
 # MSYS2's GCC brings its own zstd and libiconv, and configure would link them into
-# our exes. build-cross.sh has neither, and we ship no license texts for them.
-export am_cv_func_iconv=no # the answer to configure's "checking for iconv"
+# our exes. build-cross.sh has no zstd, and its libiconv is our own (sources.txt), which
+# only GCC and gdb get: they turn this answer to "checking for iconv" off again.
+export am_cv_func_iconv=no
 NO_MSYS2_LIBS=(--without-zstd)
 
 # with_new_gcc FUNCTION [ARGS...]: runs a build step with our new GCC instead of
@@ -60,7 +61,7 @@ with_new_gcc() {
   "$@"
 }
 
-# s_gmp DIR, s_mpfr DIR: build and install into DIR.
+# s_gmp DIR, s_mpfr DIR, s_libiconv DIR: build and install into DIR.
 s_gmp() {
   local deps=$1
   fresh_build_dir gmp
@@ -101,6 +102,16 @@ s_isl() {
   make -j"$JOBS"
   make install
   drop_build_dir isl
+}
+
+s_libiconv() {
+  local deps=$1
+  fresh_build_dir libiconv
+  "$(srcdir_of libiconv)/configure" "${HOSTOPTS[@]}" --prefix="$deps" \
+    "${LIBICONV_OPTS[@]}" CC="gcc $PATH_MAPS"
+  make -j"$JOBS"
+  make install
+  drop_build_dir libiconv
 }
 
 s_manifest() {
@@ -150,16 +161,21 @@ s_gcc() {
   fresh_build_dir gcc
   # Our new binutils, not MSYS2's, assemble and link the GCC libraries.
   export PATH="$TC/bin:$PATH"
+  unset am_cv_func_iconv
   # Build sysroot: DIR/opt/mywc/x86_64-w64-mingw32 has the headers and the runtime.
   "$(srcdir_of gcc)/configure" "${HOSTOPTS[@]}" --prefix="$PREFIX" \
     --disable-bootstrap \
     --with-build-sysroot="$(winpath "$OUT")" \
     --with-gmp="$(winpath "$DEPS")" --with-mpfr="$(winpath "$DEPS")" \
     --with-mpc="$(winpath "$DEPS")" --with-isl="$(winpath "$DEPS")" \
+    --with-libiconv-prefix="$(winpath "$DEPS")" \
     "${GCC_OPTS[@]}" "${NO_MSYS2_LIBS[@]}" \
     CFLAGS="$HOST_CFLAGS" CXXFLAGS="$HOST_CFLAGS" LDFLAGS="$HOST_MANIFEST_LDFLAGS" \
     CFLAGS_FOR_TARGET="$TARGET_CFLAGS" CXXFLAGS_FOR_TARGET="$TARGET_CFLAGS"
   hide_build_options
+  make -j"$JOBS" all-gcc
+  # The rest are the libraries for users' programs. They must not look for libiconv.
+  export am_cv_func_iconv=no
   make -j"$JOBS"
   make install DESTDIR="$OUT"
   drop_build_dir gcc
@@ -182,11 +198,13 @@ s_python() {
 
 s_gdb() {
   fresh_build_dir gdb
+  unset am_cv_func_iconv
   "$(srcdir_of gdb)/configure" "${HOSTOPTS[@]}" --prefix="$PREFIX" \
     "${GDB_OPTS[@]}" "${NO_MSYS2_LIBS[@]}" --with-python="$GDB_PYTHON_CONFIG" \
     --with-gmp="$(winpath "$GDB_DEPS")" --with-mpfr="$(winpath "$GDB_DEPS")" \
     --with-libgmp-prefix="$(winpath "$GDB_DEPS")" \
     --with-libmpfr-prefix="$(winpath "$GDB_DEPS")" \
+    --with-libiconv-prefix="$(winpath "$GDB_DEPS")" \
     CFLAGS="$HOST_CFLAGS" CXXFLAGS="$HOST_CFLAGS" LDFLAGS="$HOST_MANIFEST_LDFLAGS"
   make -j"$JOBS" all-gdb all-gdbserver
   make install-gdb install-gdbserver DESTDIR="$OUT"
@@ -242,6 +260,7 @@ step gmp s_gmp "$DEPS"
 step mpfr s_mpfr "$DEPS"
 step mpc s_mpc
 step isl s_isl
+step libiconv s_libiconv "$DEPS"
 step manifest s_manifest
 step binutils s_binutils
 step headers s_headers
@@ -250,6 +269,7 @@ step winpthreads s_winpthreads
 step gcc s_gcc
 step gdb-gmp with_new_gcc s_gmp "$GDB_DEPS"
 step gdb-mpfr with_new_gcc s_mpfr "$GDB_DEPS"
+step gdb-libiconv with_new_gcc s_libiconv "$GDB_DEPS"
 step python with_new_gcc s_python
 step gdb with_new_gcc s_gdb
 step make with_new_gcc s_make

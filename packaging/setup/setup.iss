@@ -5,6 +5,9 @@
 #define Name "My_W_Compilers"
 ; Windows and later installers recognize an installed version by this. Never change it.
 #define Id "9E434CEA-F9F4-418B-A370-6D06F7F9900D"
+; The texts of the checkboxes.
+#define GccTask "Put gcc, g++, gdb and make on PATH too (the whole toolchain)"
+#define UpdatesTask "Once a day, ask GitHub whether there is a new version"
 
 [Setup]
 AppId={{{#Id}}
@@ -45,9 +48,9 @@ UninstallAppRunningError=%1 is still running, or a program that it started.%n%nP
 FinishedLabelNoIcons=[name] is installed.%n%nTerminals and editors that are open now don't know the new commands yet, so open a new one. Then try:%n%n    mywc run main.c
 
 [Tasks]
-Name: gcc; Description: "Put gcc, g++, gdb and make on PATH too (the whole toolchain)"; GroupDescription: "The commands mywc and mywcpp work in every folder. They need nothing else. Optional:"; Flags: unchecked
+Name: gcc; Description: "{#GccTask}"; GroupDescription: "The commands mywc and mywcpp work in every folder. They need nothing else. Optional:"; Flags: unchecked
 ; The same as PRIVACY.md says.
-Name: updates; Description: "Once a day, ask GitHub whether there is a new version"; GroupDescription: "Updates. mywc only tells you about a new version. GitHub sees your internet address, as with every web page. mywc sends nothing about you, your PC or your programs."
+Name: updates; Description: "{#UpdatesTask}"; GroupDescription: "Updates. mywc only tells you about a new version. GitHub sees your internet address, as with every web page. mywc sends nothing about you, your PC or your programs."
 
 [Files]
 ; install.ps1 is for the zip: it does what this installer does with PATH.
@@ -80,6 +83,26 @@ begin
       'Please don''t turn Smart App Control off just to try this preview: it protects the whole PC, ' +
       'and a signed version is planned.' + #13#10#13#10 +
       'You can install {#Name} anyway. The command "mywc doctor" explains more.');
+end;
+
+{ The page "Ready to Install". Without this, it would repeat the long texts above the
+  checkboxes too, and they don't fit on it. }
+function UpdateReadyMemo(Space, NewLine, MemoUserInfoInfo, MemoDirInfo, MemoTypeInfo, MemoComponentsInfo, MemoGroupInfo, MemoTasksInfo: string): string;
+var
+  Tasks, Shown: string;
+begin
+  if WizardIsTaskSelected('gcc') then
+    Tasks := Tasks + NewLine + Space + '{#GccTask}';
+  if WizardIsTaskSelected('updates') then
+    Tasks := Tasks + NewLine + Space + '{#UpdatesTask}';
+  Result := MemoDirInfo;
+  if (Result <> '') and (Tasks <> '') then
+    Result := Result + NewLine + NewLine;
+  if Tasks <> '' then
+    Result := Result + SetupMessage(msgReadyMemoTasks) + Tasks;
+  Shown := Result;
+  StringChangeEx(Shown, NewLine, ' ', True);
+  Log('Ready to Install shows: ' + Shown);
 end;
 
 { Puts a folder in front of the user's PATH, or takes it out. Everything else in there stays

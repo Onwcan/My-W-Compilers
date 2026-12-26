@@ -14,7 +14,7 @@ TARGET=x86_64-w64-mingw32
 # finished folder works from any location. patches/gcc/0001 contains it too.
 PREFIX=/opt/mywc
 
-PKGVERSION=${PKGVERSION:-"My_W_Compilers prototype"}
+PKGVERSION=${PKGVERSION:-"My_W_Compilers"}
 BUGURL="https://github.com/Onwcan/My-W-Compilers/issues"
 
 # ---------------------------------------------------------------------------
@@ -58,6 +58,16 @@ CRT_OPTS=(
 WINPTHREADS_OPTS=(
   --enable-static
   --enable-shared
+)
+
+# Converts text between character sets, as a static library in GCC's programs (for
+# -finput-charset and the like) and in gdb, which can't show wchar_t text without it.
+# Users' programs never get it: GCC doesn't pass --with-libiconv-prefix on to the
+# libraries it builds for them.
+LIBICONV_OPTS=(
+  --enable-static
+  --disable-shared
+  --disable-nls
 )
 
 # The final GCC. Most choices match WinLibs, so the comparison shows real
@@ -587,7 +597,7 @@ write_info() {
   f=$root/share/mywc/toolchain-info.txt
   mkdir -p "${f%/*}"
   {
-    echo "My_W_Compilers toolchain (Phase 0 prototype)"
+    echo "My_W_Compilers toolchain"
     echo "build kind:     $kind"
     echo "built (UTC):    $(date -u +%Y-%m-%dT%H:%M:%SZ)"
     echo "build machine:  $(uname -srm)"

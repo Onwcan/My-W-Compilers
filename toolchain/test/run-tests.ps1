@@ -318,14 +318,21 @@ Add-Result 'UTF-8 manifest in every shipped exe' ($noManifest.Count -eq 0) $(
     if ($noManifest.Count -eq 0) { "$($exes.Count) exes checked" } else { "missing: $($noManifest -join ', ')" })
 
 # --- 3a. No libraries from the build PC --------------------------------------
-# configure links MSYS2's libiconv and zstd in if it finds them, and we ship no
-# license texts for them. Each is recognised by a text it contains.
+# configure links MSYS2's libiconv and zstd in if it finds them. libiconv has to be our
+# own (sources.txt), and only GCC and gdb have it. Each is recognised by a text it
+# contains; MSYS2's libiconv has extra encodings, such as RISCOS-LATIN1.
 $foreign = @($exes | ForEach-Object {
-        if (Test-HasText $_.FullName 'MACCROATIAN') { "$($_.Name): libiconv" }
+        if (Test-HasText $_.FullName 'RISCOS-LATIN1') { "$($_.Name): libiconv" }
         if (Test-HasText $_.FullName 'Dictionary mismatch') { "$($_.Name): zstd" }
     } | Sort-Object -Unique)
 Add-Result 'no libiconv or zstd from the build PC' ($foreign.Count -eq 0) $(
     if ($foreign.Count -eq 0) { "$($exes.Count) exes checked" } else { $foreign -join ', ' })
+
+# Programs that users build must not need libiconv, so libstdc++ can't use it.
+$iconvFiles = @(Get-ChildItem $Toolchain -Recurse -File | Where-Object Name -match '^(lib)?(iconv|charset|localcharset)(-\d+)?\.(h|a|dll|exe)$' | ForEach-Object Name)
+$iconvUsers = @(@('lib\libstdc++.a', 'bin\libstdc++-6.dll') | Where-Object { Test-HasText (Join-Path $Toolchain $_) 'libiconv' })
+Add-Result 'users'' programs don''t need libiconv' ($iconvFiles.Count + $iconvUsers.Count -eq 0) $(
+    if ($iconvFiles.Count + $iconvUsers.Count -eq 0) { 'libstdc++ checked' } else { "$iconvFiles $iconvUsers" })
 
 # --- 3b. Static libraries without debug info ---------------------------------
 $checked = @()
@@ -358,6 +365,13 @@ Test-Program 'C++ static (threads, exceptions, filesystem)' 'g++.exe' `
 Test-Program 'C++ dynamic (runtime DLLs from bin)' 'g++.exe' `
     @('-O2', 'hello.cpp', '-o', 'hello_cpp_dyn.exe') 'hello_cpp_dyn.exe' `
     @('threads: 10', 'exception: caught')
+
+# A source file from an old editor: 0x80 is the euro sign in Windows-1252. It has to become
+# UTF-8, which is what the program prints.
+$text = 'int printf(const char *, ...); int main(void) { for (const char *p = "EURO"; *p; p++) printf("%02X ", (unsigned char) *p); return 0; }'
+[IO.File]::WriteAllBytes((Join-Path $Work 'cp1252.c'), [Text.Encoding]::GetEncoding(28591).GetBytes($text.Replace('EURO', [string] [char] 0x80)))
+Test-Program 'source file in Windows-1252' 'gcc.exe' `
+    @('-static', '-finput-charset=CP1252', 'cp1252.c', '-o', 'cp1252.exe') 'cp1252.exe' @('E2 82 AC')
 
 Test-Program 'OpenMP' 'gcc.exe' `
     @('-O2', '-static', '-fopenmp', 'openmp.c', '-o', 'openmp.exe') 'openmp.exe' `
@@ -431,6 +445,18 @@ if ($g.Exit -ne 0) {
         ((@($d.Output -split '\r?\n' | Where-Object { $_ -match '^\$|rror' }) -join ' | ') + "; $(Format-Exit $d.Exit)")
 }
 
+# Text that isn't plain char needs libiconv in gdb, and so do breakpoints with a name.
+$g = Invoke-Proc (Tool 'gcc.exe') @('-g', '-O0', '-static', 'text.c', '-o', 'text.exe')
+if ($g.Exit -ne 0) {
+    Add-Result 'gdb shows text of every width' $false "compile failed: $($g.Output.Trim())"
+} else {
+    $d = Invoke-Proc (Tool 'gdb.exe') @('-nh', '-batch', '-ex', 'break stop_here', '-ex', 'print wide', '-ex', 'print sixteen',
+        '-ex', 'print thirtytwo', '-ex', 'python print(ascii(gdb.parse_and_eval("price").string()))', 'text.exe')
+    $shown = @('L"wide text"', 'u"16-bit text"', 'U"32-bit text"', "'5 \u20ac'")
+    Add-Result 'gdb shows text of every width' ((Test-Contains $d.Output $shown) -and $d.Output -notmatch 'warning|rror') `
+        (($d.Output.Trim() -replace '\r?\n', ' | ') + "; $(Format-Exit $d.Exit)")
+}
+
 # --- 8. mingw-w64 tools ------------------------------------------------------
 # gendef: lists a DLL's exports (the first step of making an import library).
 if (Test-Tool 'gendef.exe' 'gendef lists the exports of a DLL') {
@@ -467,14 +493,14 @@ if (Test-Tool 'widl.exe' 'widl compiles an .idl file') {
 # The GPL and LGPL require the license texts to ship with the binaries.
 $lic = Join-Path $Toolchain 'share\licenses'
 $missingLic = @()
-foreach ($n in @('gcc', 'binutils', 'mingw-w64', 'gdb', 'make', 'gmp', 'mpfr', 'mpc', 'isl', 'python')) {
+foreach ($n in @('gcc', 'binutils', 'mingw-w64', 'gdb', 'make', 'gmp', 'mpfr', 'mpc', 'isl', 'libiconv', 'python')) {
     if (@(Get-ChildItem (Join-Path $lic $n) -File -ErrorAction SilentlyContinue).Count -eq 0) { $missingLic += $n }
 }
 foreach ($n in @('winpthreads_COPYING', 'gendef_COPYING', 'genidl_COPYING', 'widl_COPYING.LIB')) {
     if (-not (Test-Path (Join-Path $lic "mingw-w64\$n"))) { $missingLic += "mingw-w64\$n" }
 }
 Add-Result 'license files for every component' ($missingLic.Count -eq 0) $(
-    if ($missingLic.Count -eq 0) { '10 components, plus winpthreads, gendef, genidl and widl' } else { "missing: $($missingLic -join ', ')" })
+    if ($missingLic.Count -eq 0) { '11 components, plus winpthreads, gendef, genidl and widl' } else { "missing: $($missingLic -join ', ')" })
 
 # --- 10. A folder with a space -----------------------------------------------
 # As on a PC whose user name has a space: the toolchain's folder gets another name for a

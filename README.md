@@ -276,7 +276,7 @@ that end up inside the programs you build, such as the default manifest, use
 notice. Each of them says so in an SPDX line.
 
 The toolchain keeps its components' own licenses: GPL-3.0-or-later for GCC, binutils,
-gdb, make, gendef and genidl, LGPL-2.1-or-later for widl, PSF-2.0 for Python, and
+gdb, make, gendef and genidl, LGPL-2.1-or-later for widl and libiconv, PSF-2.0 for Python, and
 permissive licenses for the mingw-w64 headers and runtime. Their texts ship in the
 toolchain's `share/licenses` folder. Programs you compile are not bound by the GPL,
 thanks to the GCC Runtime Library Exception. They do contain small parts of mingw-w64 (its C

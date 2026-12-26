@@ -147,6 +147,15 @@ s2_isl() {
   drop_build_dir s2-isl
 }
 
+s2_libiconv() {
+  fresh_build_dir s2-libiconv
+  "$(src libiconv)/configure" --build="$BUILD" --host="$TARGET" --prefix="$DEPS" \
+    "${LIBICONV_OPTS[@]}" CC="$TARGET-gcc $PATH_MAPS"
+  make -j"$JOBS"
+  make install
+  drop_build_dir s2-libiconv
+}
+
 s2_manifest() {
   make_manifest_dir "$TARGET-windres"
 }
@@ -197,7 +206,7 @@ s2_gcc() {
   "$(src gcc)/configure" --build="$BUILD" --host="$TARGET" --prefix="$PREFIX" \
     --with-build-sysroot="$OUT" \
     --with-gmp="$DEPS" --with-mpfr="$DEPS" --with-mpc="$DEPS" --with-isl="$DEPS" \
-    "${GCC_OPTS[@]}" \
+    --with-libiconv-prefix="$DEPS" "${GCC_OPTS[@]}" \
     CFLAGS="$HOST_CFLAGS" CXXFLAGS="$HOST_CFLAGS" LDFLAGS="$(manifest_ldflags)" \
     CFLAGS_FOR_TARGET="$TARGET_CFLAGS" CXXFLAGS_FOR_TARGET="$TARGET_CFLAGS"
   hide_build_options
@@ -223,6 +232,7 @@ s2_gdb() {
     "${GDB_OPTS[@]}" --with-python="$GDB_PYTHON_CONFIG" \
     --with-gmp="$DEPS" --with-mpfr="$DEPS" \
     --with-libgmp-prefix="$DEPS" --with-libmpfr-prefix="$DEPS" \
+    --with-libiconv-prefix="$DEPS" \
     CFLAGS="$HOST_CFLAGS" CXXFLAGS="$HOST_CFLAGS" LDFLAGS="$(manifest_ldflags)"
   make -j"$JOBS" all-gdb all-gdbserver
   make install-gdb install-gdbserver DESTDIR="$OUT"
@@ -288,6 +298,7 @@ step s2-gmp s2_gmp
 step s2-mpfr s2_mpfr
 step s2-mpc s2_mpc
 step s2-isl s2_isl
+step s2-libiconv s2_libiconv
 step s2-manifest s2_manifest
 step s2-binutils s2_binutils
 step s2-headers s2_headers

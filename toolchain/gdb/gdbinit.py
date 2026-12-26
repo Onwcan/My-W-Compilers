@@ -4,10 +4,15 @@
 # std::string, std::vector and std::map values instead of their internals. GCC's own
 # way (a script next to libstdc++-6.dll) only works for programs that use that DLL,
 # and ours link libstdc++ statically by default.
+#
+# It also tells gdb that the text in programs is UTF-8, which is what GCC writes. gdb
+# would expect the console's old code page (437 or 850, for example).
 
 import glob
 import os
 import sys
+
+import gdb
 
 
 def _register_libstdcxx_printers():
@@ -23,3 +28,5 @@ def _register_libstdcxx_printers():
 
 _register_libstdcxx_printers()
 del _register_libstdcxx_printers
+
+gdb.execute("set target-charset UTF-8")

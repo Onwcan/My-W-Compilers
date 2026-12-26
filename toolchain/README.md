@@ -1,6 +1,6 @@
-# Toolchain build (Phase 0 prototype)
+# Toolchain build
 
-This folder builds the GCC toolchain that My_W_Compilers will ship, from pinned
+This folder builds the GCC toolchain that My_W_Compilers ships, from pinned
 source tarballs. There are two builds:
 
 | | `build-cross.sh` | `build-native.sh` |
@@ -49,6 +49,7 @@ toolchain is in one (`patches/gcc/0002`), and `windres` can't read some `.rc` fi
   tools `gendef`, `genidl` and `widl`
 - gdb 18.1 with Python 3.14.11 built in, and gdbserver
 - GNU make 4.4.1, installed as `mingw32-make.exe`
+- libiconv 1.19.1, inside GCC's programs and gdb (see below)
 
 Every component's license texts are in `share/licenses/<component>`. Most of them are
 copied from the top two folder levels of each source tarball (see `install_licenses`
@@ -60,9 +61,15 @@ The shipped exes and plugin DLLs are linked statically, so they need only Window
 own DLLs. (`-static` reaches the linker through a GCC specs file, because libtool
 drops a plain `-static`; see `use_static_specs` in `lib/common.sh`.)
 
-MSYS2's GCC comes with its own zstd and libiconv. The native build keeps them out of
-our exes: the cross build has neither, and we ship no license texts for them. A test
+GCC and gdb convert text with GNU libiconv. Without it, gdb can't show `wchar_t` and
+`char16_t` text, and GCC can't read source files in old encodings
+(`-finput-charset=CP1252`). It is linked statically into these programs only. The
+libraries for users' programs don't use it, so nothing that users build needs it; a test
 checks this.
+
+MSYS2's GCC comes with its own zstd and libiconv. The native build keeps them out of
+our exes: the cross build has no zstd, and libiconv is the one from `sources.txt` in both
+builds. A test checks this too.
 
 Every shipped exe gets a UTF-8 manifest (`manifest/utf8.manifest`), so it handles
 paths with letters outside the Windows ANSI code page. The build links it in as
@@ -96,7 +103,8 @@ let us ship it with gdb.
 - gdb's Python ignores `PYTHONHOME`, `PYTHONPATH` and packages installed for other
   Pythons (`patches/gdb/0001`), because they can stop it from starting.
 - `gdb/gdbinit.py`, which gdb runs at start-up, turns the pretty-printers on. GCC's own
-  way works only for programs that use `libstdc++-6.dll`.
+  way works only for programs that use `libstdc++-6.dll`. It also sets
+  `target-charset` to UTF-8, which is what GCC writes into programs.
 
 ## Sources
 
@@ -153,5 +161,4 @@ powershell -ExecutionPolicy RemoteSigned -File test\run-tests.ps1 -Toolchain C:\
 
 ## Not done yet
 
-- libiconv
 - signing (SignPath) and the final install layout

@@ -99,7 +99,7 @@ jobs:
           GH_REPO: ${{ github.repository }}
         run: |
           cd "$RUNNER_TEMP/release"
-          url=$(gh release create "v$VERSION" --draft --prerelease --target "$GITHUB_SHA" \
+          url=$(gh release create "v$VERSION" --draft --target "$GITHUB_SHA" \
             --title "My_W_Compilers $VERSION (preview)" \
             --notes-file "$GITHUB_WORKSPACE/packaging/release-notes.md" \
             "My_W_Compilers-$VERSION-x64-setup.exe" "My_W_Compilers-$VERSION-x64.zip" \

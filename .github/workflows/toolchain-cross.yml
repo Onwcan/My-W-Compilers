@@ -1,7 +1,7 @@
 # The primary build: the Windows toolchain that we release. It is built on Linux
 # (Canadian cross) because that is faster, and tested on Windows. Everything it
 # produces is a native Windows program.
-# Phase 0 prototype. Started by hand (Actions tab, or: gh workflow run toolchain-cross.yml).
+# Started by hand (Actions tab, or: gh workflow run toolchain-cross.yml).
 name: toolchain (Linux cross build)
 
 on:

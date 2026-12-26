@@ -125,6 +125,8 @@ try {
     $r = Invoke-Setup $Setup 'install.log'
     Add-Result 'install' ($r.Exit -eq 0 -and (Test-Path "$bin\mywc.exe")) $r.Text
     if ($r.Exit -ne 0) { throw 'the installer failed' }
+    $ready = "$(Get-Content "$Work\install.log" | Where-Object { $_.Contains('Ready to Install shows: ') })"
+    Add-Result 'the page "Ready to Install" has short texts only' ($ready.EndsWith('Once a day, ask GitHub whether there is a new version')) $ready
 
     $zip = Get-Files $Folder
     $here = Get-Files $installed
