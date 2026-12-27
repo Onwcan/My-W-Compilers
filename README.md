@@ -8,7 +8,7 @@ Easy GCC and G++ for Windows 11: one-step install, gcc-like commands, and every
 security feature left on.
 
 > [!NOTE]
-> **Early development.** v0.2 is a preview for early testers. Its files aren't signed yet, so
+> **Early development.** v0.3 is a preview for early testers. Its files aren't signed yet, so
 > it works reliably only on PCs where Smart App Control is already off. See
 > [Try the preview](#try-the-preview).
 
@@ -223,14 +223,18 @@ CompileFlags:
 clangd also has to be allowed to ask our compiler where its headers are. Start it with
 `--query-driver=` and the path of `toolchain\bin\g*.exe` in the folder that `mywc doctor` shows.
 
-## Planned features
+## Features
 
-- Install with winget, a signed `setup.exe` or a portable zip, without admin rights.
+- An installer or a zip, without admin rights.
 - Programs link the runtime statically, so they run on other PCs without extra DLLs.
 - UTF-8 throughout: console output, and file names and paths with any letters.
 - A 256 MB stack in every build.
+- C23 and C++20 by default, and with `-std=c++23` also `std::println`, stack traces and
+  `import std`.
 - Always the latest stable GCC, updated with `mywc update`.
 - Works in PowerShell, Windows Terminal, cmd, Git Bash and VS Code.
+
+Planned: signed files and winget (v1.0), and safety checks with `--check` (v1.1).
 
 ## Security and signing
 
@@ -248,14 +252,13 @@ deals with this openly:
 
 ## Status
 
-v0.2.1 is the newest preview. v0.3, with projects, is in the works: this page already describes
-it. v1.0 needs signed files.
+v0.3.0 is the newest preview. v1.0 needs signed files.
 
 | Milestone | What it brings |
 |---|---|
 | v0.1 | First preview for early testers: the `mywc` front-end with our own GCC build, unsigned |
 | v0.2 | Second preview: installer, updates, setup for VS Code, signing with your own certificate; still unsigned. v0.2.1 fixes text in gdb, old encodings in gcc, and a page of the installer |
-| v0.3 | Projects with several files: `mywc new`, `build` and `test`, with CMake and Ninja; `mywc watch`; still unsigned |
+| v0.3 | Projects with several files: `mywc new`, `build` and `test`, with CMake and Ninja; `mywc watch`; `std::println` and C23 names work; still unsigned |
 | v1.0 | Every file signed, and the winget package |
 | v1.1 | Safety checks (`--check`), Scoop and Chocolatey |
 
@@ -282,6 +285,19 @@ and how to run a build: [toolchain/README.md](toolchain/README.md).
 your command line and starts the GCC of its own toolchain folder, never another one on
 PATH. `mywcpp.exe` is the same program under another name.
 
+These are the defaults. Everything else is your command line as it is:
+
+| What `mywc` adds | Why |
+|---|---|
+| `-static`, for programs | they run on other PCs without GCC's runtime DLLs |
+| a UTF-8 manifest and start-up code | text and file names with any letters work |
+| a stack of 256 MB, for programs | deep recursion works as on Linux |
+| `-D__USE_MINGW_ANSI_STDIO=1` | `printf` follows the C standard, also for `long double` |
+| `-lstdc++exp`, for C++ | `std::println`, stack traces and `import std` work. A program without them stays the same |
+
+Your own options win: `mywc help` lists the options that turn a default off. `tests/test-compat.ps1`
+compares both command lines, and it tests what works of C11 to C++26.
+
 CI builds and tests every change to it and puts it together with the newest toolchain into
 a zip and an installer. To do the same on your PC, you need Rust, PowerShell 7 and the GitHub CLI, which
 downloads the finished toolchain:
@@ -292,6 +308,7 @@ cargo build --release
 ./packaging/make-zip.ps1 -Toolchain C:\t\toolchain\mingw64 -Mywc target\release\mywc.exe -Out C:\t\out
 ./tests/run-tests.ps1 -Install C:\t\out\My_W_Compilers -Work C:\t\work
 ./tests/test-projects.ps1 -Install C:\t\out\My_W_Compilers -Work C:\t\projects
+./tests/test-compat.ps1 -Install C:\t\out\My_W_Compilers -Work C:\t\compat
 ./packaging/setup/make-setup.ps1 -Folder C:\t\out\My_W_Compilers -Out C:\t\setup
 ```
 
@@ -308,10 +325,11 @@ templates/           the projects that "mywc new" makes
 packaging/           puts mywc and the toolchain together into the zip; in setup/ the
                      installer, and in msix/ a Microsoft Store package (a trial)
 tests/               tests of the finished folder, with sample programs; in vscode/ a test
-                     that runs inside VS Code
+                     that runs inside VS Code, and in compat/ programs for each standard
+benchmarks/          measures how long building takes, with gcc and with mywc
 toolchain/           the GCC toolchain build: scripts, pinned sources, patches, tests
 .github/workflows/   CI: mywc (on every change and after a toolchain build), and by hand
-                     the two toolchain builds and the release
+                     the two toolchain builds, the release and the measurements
 PRIVACY.md           what mywc sends over the internet, and how to turn it off
 LICENSE              Apache License 2.0
 ```

@@ -50,8 +50,10 @@ foreach ($name in 'CPATH', 'LIBRARY_PATH', 'CFLAGS', 'CXXFLAGS', 'LDFLAGS', 'CMA
 $results = New-Object System.Collections.Generic.List[object]
 function Add-Result([string] $Name, [bool] $Pass, [string] $Detail) {
     $Detail = ($Detail -replace '\x1b\[[0-9;]*[mK]' -replace '\s+', ' ').Trim()
-    # The end of a build's output says more than its start.
-    if ($Detail.Length -gt 600) { $Detail = $Detail.Substring(0, 150) + ' ... ' + $Detail.Substring($Detail.Length - 450) }
+    # The end of a build's output says more than its start. A failure needs more of it: the
+    # first message, which has the reason, is often far from the end.
+    $end = if ($Pass) { 450 } else { 4000 }
+    if ($Detail.Length -gt $end + 150) { $Detail = $Detail.Substring(0, 150) + ' ... ' + $Detail.Substring($Detail.Length - $end) }
     $results.Add([pscustomobject]@{ Test = $Name; Pass = $Pass; Detail = $Detail })
     Write-Host ('[{0}] {1}: {2}' -f $(if ($Pass) { 'PASS' } else { 'FAIL' }), $Name, $Detail)
 }
@@ -268,6 +270,16 @@ Set-File 'o''brien\one.c' "int one(int x) { return x + 1; }`n"
 Set-File 'o''brien\two.c' "int two(int x) { return x * 2; }`n"
 Set-File 'o''brien\main.cpp' "#include <iostream>`nextern `"C`" int one(int), two(int);`nint main(int argc, char **) { std::cout << `"result `" << one(argc) + two(argc) << std::endl; return 5; }`n"
 Test-Mywc 'link-time optimization' 'o''brien' @('run') 5 @('result 4') @("It doesn't work", 'serial compilation', 'warning')
+
+# g++ needs another library for these, which resources\mywc.cmake adds.
+Set-File 'modern\CMakeLists.txt' @'
+cmake_minimum_required(VERSION 3.25)
+project(modern CXX)
+set(CMAKE_CXX_STANDARD 23)
+add_executable(modern main.cpp)
+'@
+Set-File 'modern\main.cpp' "#include <print>`n#include <stacktrace>`nint main() { std::println(`"{} {}`", `"modern`", std::stacktrace::current().size() > 0); }`n"
+Test-Mywc 'C++23: println and stacktrace' 'modern' @('run') 0 @('modern true')
 
 New-Item -ItemType Directory "$Work\empty" | Out-Null
 Test-Mywc 'no project here' 'empty' @('build') 1 @('there is no CMakeLists.txt', 'mywc new hello')

@@ -1,0 +1,96 @@
+# Every program and DLL that we ship: what it is, and what it is built from.
+# packaging/list-files.ps1 reads this, and fails if a file has no line here or a line has
+# no file. So nothing gets into a release, or gets signed later, that nobody has looked at.
+#
+# Columns, with two or more spaces between them:
+#   file    path in the My_W_Compilers folder. * stands for any text, folders included.
+#   part    a name from toolchain/sources.txt, or one of ours: mywc, inno-setup
+#   also    other parts that are linked into it, or -
+#   what it is
+#
+# Two parts aren't repeated in every line: all programs of the toolchain also contain
+# mingw-w64's C runtime and, if they need it, GCC's own runtime libraries.
+
+bin/mywc.exe                                         mywc        -                            our command for C
+bin/mywcpp.exe                                       mywc        -                            our command for C++
+setup.exe                                            inno-setup  mywc                         our installer
+unins000.exe                                         inno-setup  -                            the uninstaller, which setup.exe writes
+
+toolchain/bin/gcc.exe                                gcc         libiconv                     C compiler: starts the other programs
+toolchain/bin/x86_64-w64-mingw32-gcc.exe             gcc         libiconv                     gcc.exe with its long name
+toolchain/bin/x86_64-w64-mingw32-gcc-*.*.*.exe       gcc         libiconv                     gcc.exe with its version
+toolchain/bin/g++.exe                                gcc         libiconv                     C++ compiler: starts the other programs
+toolchain/bin/c++.exe                                gcc         libiconv                     g++.exe with another name
+toolchain/bin/x86_64-w64-mingw32-g++.exe             gcc         libiconv                     g++.exe with its long name
+toolchain/bin/x86_64-w64-mingw32-c++.exe             gcc         libiconv                     g++.exe with another long name
+toolchain/bin/cpp.exe                                gcc         libiconv                     preprocessor
+toolchain/bin/gcov.exe                               gcc         libiconv                     shows which lines of a program ran
+toolchain/bin/gcov-dump.exe                          gcc         libiconv                     shows gcov's data files
+toolchain/bin/gcov-tool.exe                          gcc         libiconv                     merges gcov's data files
+toolchain/bin/lto-dump.exe                           gcc         gmp,mpfr,mpc,isl,libiconv    shows what is in object files made with -flto
+toolchain/bin/gcc-ar.exe                             gcc         -                            ar for object files made with -flto
+toolchain/bin/gcc-nm.exe                             gcc         -                            nm for object files made with -flto
+toolchain/bin/gcc-ranlib.exe                         gcc         -                            ranlib for object files made with -flto
+toolchain/bin/x86_64-w64-mingw32-gcc-ar.exe          gcc         -                            gcc-ar.exe with its long name
+toolchain/bin/x86_64-w64-mingw32-gcc-nm.exe          gcc         -                            gcc-nm.exe with its long name
+toolchain/bin/x86_64-w64-mingw32-gcc-ranlib.exe      gcc         -                            gcc-ranlib.exe with its long name
+toolchain/libexec/gcc/*/cc1.exe                      gcc         gmp,mpfr,mpc,isl,libiconv    the C compiler itself
+toolchain/libexec/gcc/*/cc1plus.exe                  gcc         gmp,mpfr,mpc,isl,libiconv    the C++ compiler itself
+toolchain/libexec/gcc/*/lto1.exe                     gcc         gmp,mpfr,mpc,isl,libiconv    the compiler for link-time optimization
+toolchain/libexec/gcc/*/lto-wrapper.exe              gcc         libiconv                     runs link-time optimization
+toolchain/libexec/gcc/*/collect2.exe                 gcc         libiconv                     starts the linker
+toolchain/libexec/gcc/*/g++-mapper-server.exe        gcc         -                            finds C++ modules
+toolchain/libexec/gcc/*/liblto_plugin.dll            gcc         -                            link-time optimization, for the linker
+
+toolchain/bin/libstdc++-6.dll                        gcc         -                            C++ library, for programs built with --mywc-dynamic
+toolchain/bin/libgcc_s_seh-1.dll                     gcc         -                            GCC's runtime, for such programs
+toolchain/bin/libatomic-1.dll                        gcc         -                            atomic operations, for such programs
+toolchain/bin/libgomp-1.dll                          gcc         -                            OpenMP, for such programs
+toolchain/bin/libquadmath-0.dll                      gcc         -                            128-bit floating point, for such programs
+toolchain/bin/libssp-0.dll                           gcc         -                            stack protection, for such programs
+toolchain/bin/libwinpthread-1.dll                    mingw-w64   -                            threads, for such programs
+toolchain/x86_64-w64-mingw32/bin/libwinpthread-1.dll  mingw-w64  -                           the same, where mingw-w64 installs it
+
+toolchain/bin/addr2line.exe                          binutils    -                            finds the source line of an address
+toolchain/bin/ar.exe                                 binutils    -                            makes static libraries
+toolchain/bin/as.exe                                 binutils    -                            assembler
+toolchain/bin/c++filt.exe                            binutils    -                            makes C++ names readable
+toolchain/bin/dlltool.exe                            binutils    -                            makes import libraries for DLLs
+toolchain/bin/dllwrap.exe                            binutils    -                            old way to make DLLs
+toolchain/bin/elfedit.exe                            binutils    -                            changes ELF files
+toolchain/bin/gprof.exe                              binutils    -                            shows where a program spends its time
+toolchain/bin/ld.exe                                 binutils    -                            linker
+toolchain/bin/ld.bfd.exe                             binutils    -                            ld.exe with its full name
+toolchain/bin/nm.exe                                 binutils    -                            lists the names in object files
+toolchain/bin/objcopy.exe                            binutils    -                            copies and changes object files
+toolchain/bin/objdump.exe                            binutils    -                            shows what is in object files and programs
+toolchain/bin/ranlib.exe                             binutils    -                            makes the index of a static library
+toolchain/bin/readelf.exe                            binutils    -                            shows what is in ELF files
+toolchain/bin/size.exe                               binutils    -                            shows the sizes of a program's parts
+toolchain/bin/strings.exe                            binutils    -                            finds text in files
+toolchain/bin/strip.exe                              binutils    -                            removes debug information
+toolchain/bin/windmc.exe                             binutils    -                            compiles message files
+toolchain/bin/windres.exe                            binutils    -                            compiles resources (.rc files)
+toolchain/lib/bfd-plugins/libdep.dll                 binutils    -                            lets the linker read dependencies in static libraries
+toolchain/x86_64-w64-mingw32/bin/ar.exe              binutils    -                            the same as in toolchain/bin, where gcc looks for it
+toolchain/x86_64-w64-mingw32/bin/as.exe              binutils    -                            the same as in toolchain/bin, where gcc looks for it
+toolchain/x86_64-w64-mingw32/bin/dlltool.exe         binutils    -                            the same as in toolchain/bin, where gcc looks for it
+toolchain/x86_64-w64-mingw32/bin/ld.exe              binutils    -                            the same as in toolchain/bin, where gcc looks for it
+toolchain/x86_64-w64-mingw32/bin/ld.bfd.exe          binutils    -                            the same as in toolchain/bin, where gcc looks for it
+toolchain/x86_64-w64-mingw32/bin/nm.exe              binutils    -                            the same as in toolchain/bin, where gcc looks for it
+toolchain/x86_64-w64-mingw32/bin/objcopy.exe         binutils    -                            the same as in toolchain/bin, where gcc looks for it
+toolchain/x86_64-w64-mingw32/bin/objdump.exe         binutils    -                            the same as in toolchain/bin, where gcc looks for it
+toolchain/x86_64-w64-mingw32/bin/ranlib.exe          binutils    -                            the same as in toolchain/bin, where gcc looks for it
+toolchain/x86_64-w64-mingw32/bin/readelf.exe         binutils    -                            the same as in toolchain/bin, where gcc looks for it
+toolchain/x86_64-w64-mingw32/bin/strip.exe           binutils    -                            the same as in toolchain/bin, where gcc looks for it
+toolchain/x86_64-w64-mingw32/bin/windres.exe         binutils    -                            the same as in toolchain/bin, where gcc looks for it
+
+toolchain/bin/gdb.exe                                gdb         python,gmp,mpfr,libiconv     debugger
+toolchain/bin/gdbserver.exe                          gdb         -                            runs a program that gdb on another PC debugs
+
+toolchain/bin/mingw32-make.exe                       make        -                            runs makefiles
+toolchain/bin/make.exe                               make        -                            mingw32-make.exe with the usual name
+
+toolchain/bin/gendef.exe                             mingw-w64   -                            makes a .def file from a DLL
+toolchain/bin/genidl.exe                             mingw-w64   -                            makes an .idl file from a type library
+toolchain/bin/widl.exe                               mingw-w64   -                            compiles .idl files

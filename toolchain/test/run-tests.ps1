@@ -373,6 +373,16 @@ $text = 'int printf(const char *, ...); int main(void) { for (const char *p = "E
 Test-Program 'source file in Windows-1252' 'gcc.exe' `
     @('-static', '-finput-charset=CP1252', 'cp1252.c', '-o', 'cp1252.exe') 'cp1252.exe' @('E2 82 AC')
 
+# C23 is GCC's default for C. mingw-w64 14.0.0 hides these two names (patches/mingw-w64).
+Set-Content (Join-Path $Work 'c23.c') -Encoding Ascii -Value @'
+#include <stdio.h>
+#include <stddef.h>
+static int sign(int x) { switch (x > 0) { case 0: return -1; case 1: return 1; } unreachable(); }
+int main(void) { nullptr_t none = nullptr; printf("c23: %d %d\n", sign(-5), none == nullptr); return 0; }
+'@
+Test-Program 'C23: nullptr_t and unreachable' 'gcc.exe' `
+    @('-static', '-Wall', '-Werror', 'c23.c', '-o', 'c23.exe') 'c23.exe' @('c23: -1 1')
+
 Test-Program 'OpenMP' 'gcc.exe' `
     @('-O2', '-static', '-fopenmp', 'openmp.c', '-o', 'openmp.exe') 'openmp.exe' `
     @('openmp: 500500', 'threads available: yes')

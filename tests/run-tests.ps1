@@ -274,6 +274,8 @@ $r = Invoke-Proc $mywc @('run', 'args.c') "again`n"
 $second = Get-CachedExe 'args.exe'
 Add-Result 'run: second time from the cache' ($r.Exit -eq 42 -and $r.Out.Contains('again') -and $first -and
     $first -eq $second) (Format-Run $r)
+[IO.File]::WriteAllText((Join-Path $Work 'print.cpp'), "#include <print>`nint main() { std::println(`"{}`", `"hello from println`"); }`n")
+Test-Run 'run: println of C++23' (Invoke-Proc $mywcpp @('run', '-std=c++23', 'print.cpp')) 0 @('hello from println')
 Test-Run 'run: C++' (Invoke-Proc $mywcpp @('run', 'hello.cpp')) 0 @('hello from C++, thread, exception')
 
 Set-Source 'multi\main.c' "#include <stdio.h>`n#include `"my value.h`"`nint util(void);`nint main(void) { printf(`"%d %d\n`", VALUE, util()); return 0; }"

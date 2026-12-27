@@ -1,0 +1,56 @@
+# Measures how long mywc and gcc take (benchmarks/measure.ps1), with one or more releases on
+# the same PC. Started by hand. GitHub's PCs differ, so only times from the same run can be
+# compared with each other.
+name: benchmark
+
+on:
+  workflow_dispatch:
+    inputs:
+      versions:
+        description: 'Releases to measure, for example: v0.3.0 v0.2.1 (nothing: the newest)'
+        type: string
+        default: ''
+
+permissions:
+  contents: read
+
+jobs:
+  measure:
+    runs-on: windows-2025
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Get the releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          VERSIONS: ${{ inputs.versions }}
+        run: |
+          $versions = @($env:VERSIONS -split '\s+' | Where-Object { $_ })
+          if (-not $versions) { $versions = @(gh release list --limit 1 --json tagName --jq '.[].tagName') }
+          foreach ($version in $versions) {
+            if ($version -notmatch '^v\d+\.\d+\.\d+$') { throw "this is no version: $version" }
+            $folder = (New-Item -ItemType Directory "$env:RUNNER_TEMP\$version").FullName
+            gh release download $version --dir $folder --pattern '*-x64.zip' --pattern SHA256SUMS.txt
+            if ($LASTEXITCODE) { throw "can't download $version" }
+            $zip = Get-Item "$folder\*-x64.zip"
+            $hash = (Get-FileHash $zip -Algorithm SHA256).Hash.ToLower()
+            if (-not (Select-String -Path "$folder\SHA256SUMS.txt" -SimpleMatch "$hash  $($zip.Name)" -Quiet)) { throw "$($zip.Name) has another checksum" }
+            tar -xf $zip.FullName -C $folder
+          }
+          "FOLDERS=$(($versions | ForEach-Object { "$env:RUNNER_TEMP\$_\My_W_Compilers" }) -join '|')" >> $env:GITHUB_ENV
+
+      - name: Measure
+        run: ./benchmarks/measure.ps1 -Install $env:FOLDERS.Split('|') -Out "$env:RUNNER_TEMP\times"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: times
+          path: |
+            ${{ runner.temp }}/times/raw.csv
+            ${{ runner.temp }}/times/conditions.json
+            ${{ runner.temp }}/times/report.md
+          retention-days: 90

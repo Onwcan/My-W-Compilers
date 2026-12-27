@@ -119,6 +119,10 @@ jobs:
       - name: Test projects
         run: ./tests/test-projects.ps1 -Install "$env:RUNNER_TEMP\my programs\My_W_Compilers" -Work "$env:RUNNER_TEMP\projects"
 
+      # What works of C11 to C++26, and what mywc adds to gcc's command line.
+      - name: Test the language standards
+        run: ./tests/test-compat.ps1 -Install "$env:RUNNER_TEMP\my programs\My_W_Compilers" -Work "$env:RUNNER_TEMP\compat"
+
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: success() || failure()
         with:
@@ -156,6 +160,19 @@ jobs:
         run: >-
           ./tests/test-setup.ps1 -Setup (Get-Item "$env:RUNNER_TEMP\out\*-setup.exe").FullName
           -Folder "$env:RUNNER_TEMP\my programs\My_W_Compilers" -Work "$env:RUNNER_TEMP\test-work"
+
+      # Fails if a program or DLL in there isn't explained in packaging/shipped-files.txt.
+      - name: List all shipped files
+        run: >-
+          ./packaging/list-files.ps1 -Folder "$env:RUNNER_TEMP\my programs\My_W_Compilers"
+          -Setup (Get-Item "$env:RUNNER_TEMP\out\*-setup.exe").FullName -Uninstaller "$env:RUNNER_TEMP\test-work\unins000.exe"
+          -Archive (Get-Item "$env:RUNNER_TEMP\zip\*.zip").FullName -Out "$env:RUNNER_TEMP\files"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: My_W_Compilers-files
+          path: ${{ runner.temp }}/files
+          retention-days: 90
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: success() || failure()

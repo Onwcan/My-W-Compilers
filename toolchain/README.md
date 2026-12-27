@@ -43,6 +43,9 @@ which is what CMake projects with link-time optimization use (`patches/gcc/0003`
 also fixes this for apostrophes, as in `C:\Users\O'Brien`), and `windres` can't read
 some `.rc` files (`patches/binutils/0001`). The tests run all of them from such a folder.
 
+One patch is mingw-w64's own, from after its version 14.0.0 (`patches/mingw-w64/0001`): C23's
+`nullptr_t` and `unreachable()` were missing, and C23 is GCC's default for C.
+
 ## What's in the toolchain
 
 - GCC 16.2.0 (C, C++, LTO), POSIX threads, SEH exceptions, UCRT
@@ -143,7 +146,7 @@ include would be missing:
 3. Run the tests in the PowerShell that comes with Windows:
 
    ```powershell
-   powershell -ExecutionPolicy RemoteSigned -File tests\test-release.ps1 -Zip My_W_Compilers-0.2.1-x64.zip -Setup My_W_Compilers-0.2.1-x64-setup.exe -Out C:\t
+   powershell -ExecutionPolicy RemoteSigned -File tests\test-release.ps1 -Zip My_W_Compilers-0.3.0-x64.zip -Setup My_W_Compilers-0.3.0-x64-setup.exe -Out C:\t
    ```
 
 This runs the tests of the installer, the toolchain tests with `-CleanPC`, the `mywc` tests and

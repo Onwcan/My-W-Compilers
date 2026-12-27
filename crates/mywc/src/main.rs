@@ -176,7 +176,7 @@ fn wait_in_own_window(hint: &str) {
     }
 }
 
-/// Plain mode: gcc's own command line, with our defaults in front.
+/// Plain mode: gcc's own command line with our defaults.
 fn compile(command: Language, args: Vec<OsString>) -> Result<i32> {
     let (own, args) = Own::take(args)?;
     let certificate = if own.sign { sign::chosen() } else { None };
@@ -187,9 +187,11 @@ fn compile(command: Language, args: Vec<OsString>) -> Result<i32> {
     }
     let toolchain = Toolchain::find()?;
     let seen = args::expand_files(&args);
+    let language = args::language(command, &seen);
     let mut gcc = args::defaults(&own, &seen, &toolchain.link);
     gcc.extend(args);
-    let code = toolchain.compile(args::language(command, &seen), &gcc)?;
+    gcc.extend(args::library(language, &seen).map(OsString::from));
+    let code = toolchain.compile(language, &gcc)?;
     let Some(program) = args::output(&seen).filter(|_| code == 0) else { return Ok(code) };
     if args::shared_runtime(&own, &seen) {
         for name in toolchain.copy_runtime(&program)? {

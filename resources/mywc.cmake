@@ -22,6 +22,11 @@ set(CMAKE_CXX_FLAGS_INIT "-D__USE_MINGW_ANSI_STDIO=1")
 # Checks in the C++ library, like "mywc run --debug".
 set(CMAKE_CXX_FLAGS_DEBUG_INIT "-D_GLIBCXX_ASSERTIONS")
 
+# std::println, stack traces and "import std" need a library that g++ doesn't link by itself.
+# Programs that use nothing of it stay the same. The others are CMake's own list.
+set(CMAKE_CXX_STANDARD_LIBRARIES "-lstdc++exp -lkernel32 -luser32 -lgdi32 -lwinspool -lshell32 -lole32 -loleaut32 -luuid -lcomdlg32 -ladvapi32"
+  CACHE STRING "Libraries linked by default with all C++ applications.")
+
 if(MYWC_NO_UTF8)
   set(MYWC_LINK_FLAGS "-specs=\"${MYWC_LINK}/mywc-no-utf8.specs\"")
 else()

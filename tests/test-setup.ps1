@@ -15,7 +15,7 @@
   The My_W_Compilers folder from the zip of the same build.
 
 .PARAMETER Work
-  Gets the log files of the installer.
+  Gets the log files of the installer, and a copy of the uninstaller.
 
 .PARAMETER Summary
   A Markdown file for the results. Default: the summary of the GitHub Actions run, if any.
@@ -221,6 +221,8 @@ try {
     Add-Result 'the checkbox for new versions, ticked' ($r.Exit -eq 0 -and -not (Test-Path $off) -and (Test-Path "$kept\update-check")) $r.Text
 
     # --- Uninstall ------------------------------------------------------------
+    # For packaging\list-files.ps1: this file exists only where the installer has run.
+    Copy-Item "$installed\unins000.exe" $Work
     Remove-Item "$installed\toolchain\include\my own.h"
     $r = Invoke-Setup "$installed\unins000.exe" 'uninstall.log'
     for ($i = 0; (Test-Path $installed) -and $i -lt 100; $i++) { Start-Sleep -Milliseconds 100 }

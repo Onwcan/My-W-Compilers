@@ -1,5 +1,6 @@
 //! Reads gcc-style command lines and adds the My_W_Compilers defaults.
 
+use std::borrow::Cow;
 use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 
@@ -252,6 +253,25 @@ pub fn defaults(own: &Own, args: &[OsString], files: &LinkFiles) -> Vec<OsString
     out
 }
 
+/// The library that every C++ program gets after the user's own files. `std::println`, stack
+/// traces and `import std` need it on Windows, and g++ doesn't link it by itself. A program
+/// that uses nothing of it stays the same, byte for byte. `args` have their @files expanded.
+pub fn library(language: Language, args: &[OsString]) -> Option<&'static str> {
+    const LIBRARY: &str = "-lstdc++exp";
+    let texts: Vec<_> = args.iter().map(|a| a.to_string_lossy()).collect();
+    let refused = [LIBRARY, "-nostdlib", "-nodefaultlibs", "-nostdlib++"];
+    // After an option without its value, gcc would take the library for that value.
+    let unfinished = texts.last().is_some_and(|a| TAKES_VALUE.contains(&&**a));
+    // "-" is source code from the input.
+    let has_input = !input_positions(args).is_empty() || texts.iter().any(|a| a == "-");
+    let wanted = language == Language::Cpp
+        && links(&texts)
+        && has_input
+        && !texts.iter().any(|a| refused.contains(&&**a))
+        && !unfinished;
+    wanted.then_some(LIBRARY)
+}
+
 /// Whether `run` adds -pipe: not if the user says no, wants the temporary files, or has
 /// already written it.
 pub fn add_pipe(own: &Own, args: &[OsString]) -> bool {
@@ -268,11 +288,10 @@ pub fn shared_runtime(own: &Own, args: &[OsString]) -> bool {
     own.dynamic || args.iter().any(|a| a == "-shared" || a == "--shared" || a == "-mdll")
 }
 
-/// The exe or DLL that a finished command line has produced. Nothing if it only compiled
-/// or printed something. `args` have their @files expanded.
-pub fn output(args: &[OsString]) -> Option<PathBuf> {
-    let texts: Vec<_> = args.iter().map(|a| a.to_string_lossy()).collect();
-    let no_link = texts.iter().any(|a| {
+/// Whether gcc makes an exe or a DLL of its input files, and doesn't only compile them or
+/// print something.
+fn links(args: &[Cow<str>]) -> bool {
+    !args.iter().any(|a| {
         let other = [
             "-c",
             "-S",
@@ -281,7 +300,6 @@ pub fn output(args: &[OsString]) -> Option<PathBuf> {
             "-MM",
             "-r",
             "-fsyntax-only",
-            "-###",
             "-dumpversion",
             "-dumpfullversion",
             "-dumpmachine",
@@ -291,9 +309,16 @@ pub fn output(args: &[OsString]) -> Option<PathBuf> {
         ];
         let prints = ["--help", "-print-", "--print-"];
         other.contains(&&**a) || prints.iter().any(|start| a.starts_with(start))
-    });
+    })
+}
+
+/// The exe or DLL that a finished command line has produced. Nothing if it only compiled
+/// or printed something. `args` have their @files expanded.
+pub fn output(args: &[OsString]) -> Option<PathBuf> {
+    let texts: Vec<_> = args.iter().map(|a| a.to_string_lossy()).collect();
     let has_input = !input_positions(args).is_empty() || texts.iter().any(|a| a.starts_with("-l"));
-    if no_link || !has_input {
+    // -### shows the commands and runs none of them.
+    if !links(&texts) || !has_input || texts.iter().any(|a| a == "-###") {
         return None;
     }
     let mut output = PathBuf::from("a.exe");
@@ -387,6 +412,32 @@ mod tests {
             assert_eq!(language(Language::C, &os(cpp)), Language::Cpp, "{cpp:?}");
         }
         assert_eq!(language(Language::Cpp, &os(&["a.c"])), Language::Cpp);
+    }
+
+    #[test]
+    fn cpp_programs_get_the_library_for_println() {
+        let library = |args: &[&str]| library(language(Language::C, &os(args)), &os(args));
+        for args in [
+            &["a.cpp"][..],
+            &["-shared", "a.cpp", "-o", "a.dll"],
+            &["-###", "-xc++", "a.txt"],
+            &["-xc++", "-"],
+        ] {
+            assert_eq!(library(args), Some("-lstdc++exp"), "{args:?}");
+        }
+        for args in [
+            &["a.c"][..],
+            &["-c", "a.cpp"],
+            &["-E", "a.cpp"],
+            &["-xc++", "-v"],
+            &["a.cpp", "-lstdc++exp"],
+            &["a.cpp", "-nostdlib"],
+            &["a.cpp", "-o"],
+        ] {
+            assert_eq!(library(args), None, "{args:?}");
+        }
+        // Object files don't show their language, but the command does.
+        assert_eq!(super::library(Language::Cpp, &os(&["a.o"])), Some("-lstdc++exp"));
     }
 
     #[test]
