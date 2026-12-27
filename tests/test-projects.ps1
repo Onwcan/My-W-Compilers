@@ -41,7 +41,8 @@ $downloads = Join-Path $appData $(if ($PackageFamily) { "Packages\$PackageFamily
 # Only mywc and Windows on PATH: no other compiler, CMake or Ninja.
 $env:PATH = "$bin;$env:SystemRoot\System32;$env:SystemRoot"
 $env:LOCALAPPDATA = $appData
-$env:TMP = $env:TEMP = (New-Item -ItemType Directory "$Work\tmp").FullName
+$plainTmp = $env:TMP
+$env:TMP = $env:TEMP = (New-Item -ItemType Directory "$Work\o'brien tmp").FullName
 foreach ($name in 'CPATH', 'LIBRARY_PATH', 'CFLAGS', 'CXXFLAGS', 'LDFLAGS', 'CMAKE_GENERATOR', 'CMAKE_BUILD_TYPE') {
     Remove-Item "Env:$name" -ErrorAction SilentlyContinue
 }
@@ -221,17 +222,14 @@ Test-Mywc 'a preset of the project' $moved @('build', '--config', 'mine') 0 @('B
 $env:NINJA_STATUS = '<%f> '; $env:CMAKE_GENERATOR = 'Visual Studio 17 2022'; $env:CMAKE_GENERATOR_PLATFORM = 'x64'; $env:CC = 'cl.exe'
 try { Test-Mywc 'variables for other tools' $moved @('run', '--clean') 0 @('Hi, world!') } finally { Remove-Item Env:NINJA_STATUS, Env:CMAKE_GENERATOR, Env:CMAKE_GENERATOR_PLATFORM, Env:CC }
 
-# --- A bigger project: folders, resources, link-time optimization, DLLs, several programs -------
+# --- A bigger project: folders, resources, DLLs, several programs ----------------------
 Set-File 'big one\CMakeLists.txt' @'
 cmake_minimum_required(VERSION 3.25)
 project(big LANGUAGES C CXX RC)
-include(CheckIPOSupported)
-check_ipo_supported()
 add_subdirectory(parts)
 add_executable(app app.cpp "the info.rc")
 target_link_libraries(app parts)
 add_executable(fast fast.c)
-set_target_properties(fast PROPERTIES INTERPROCEDURAL_OPTIMIZATION ON)
 '@
 Set-File 'big one\the info.rc' "1 VERSIONINFO`nBEGIN`n BLOCK `"StringFileInfo`"`n BEGIN`n  BLOCK `"040904b0`"`n  BEGIN`n   VALUE `"ProductName`", `"big project`"`n   VALUE `"FileVersion`", `"1.2`"`n  END`n END`n BLOCK `"VarFileInfo`"`n BEGIN`n  VALUE `"Translation`", 0x409, 1200`n END`nEND`n"
 Set-File 'big one\parts\CMakeLists.txt' "add_library(parts SHARED parts.cpp)`ntarget_include_directories(parts PUBLIC .)`n"
@@ -241,7 +239,7 @@ Set-File 'big one\app.cpp' "#include `"parts.h`"`n#include <iostream>`nint main(
 Set-File 'big one\fast.c' "#include <stdio.h>`nint main(void) { puts(`"fast`"); return 5; }`n"
 Test-Mywc 'several programs: asks for one' 'big one' @('run') 1 @('app, fast', '--target')
 Test-Mywc 'a C++ exception from a DLL' 'big one' @('run', '--target', 'app', '--mywc-dynamic') 4 @('caught: from the DLL', 'copied libstdc++-6.dll')
-Test-Mywc 'link-time optimization' 'big one' @('run', '--target', 'fast') 5 @('fast')
+Test-Mywc 'the other program' 'big one' @('run', '--target', 'fast') 5 @('fast')
 $info = (Get-Item -LiteralPath "$Work\big one\out\mywc\debug\app.exe").VersionInfo.ProductName
 Add-Result 'a resource file' ($info -ceq 'big project') "ProductName: $info"
 Test-Mywc 'a project without tests' 'big one' @('test') 1 @('has no tests', 'add_test')
@@ -249,6 +247,27 @@ Test-Mywc 'a program that is missing' 'big one' @('run', '--target', 'nothing') 
 # Windows would show a dialog for this and wait. mywc turns that off.
 Add-Content -LiteralPath "$Work\big one\CMakeLists.txt" "`nadd_custom_command(TARGET app POST_BUILD COMMAND `${CMAKE_COMMAND} -E rm `$<TARGET_FILE:parts>)`nenable_testing()`nadd_test(NAME app COMMAND app)"
 Test-Mywc 'a test that lacks a DLL ends at once' 'big one' @('test') 8 @('1 tests failed', '0xc0000135') @('ENDED BY THE TEST')
+
+# GCC does this in several parts and starts make for them (toolchain/patches/gcc/0003).
+# Without make, it says "using serial compilation".
+Set-File 'o''brien\CMakeLists.txt' @'
+cmake_minimum_required(VERSION 3.25)
+project(lto LANGUAGES C CXX)
+include(CheckIPOSupported)
+check_ipo_supported(RESULT works OUTPUT why)
+if(NOT works)
+  message(WARNING "It doesn't work: ${why}")
+endif()
+add_library(parts STATIC one.c two.c)
+add_executable(lto main.cpp)
+target_link_libraries(lto parts)
+set_target_properties(lto parts PROPERTIES INTERPROCEDURAL_OPTIMIZATION ON)
+target_link_options(lto PRIVATE -flto-partition=1to1 -fno-inline -fno-ipa-cp)
+'@
+Set-File 'o''brien\one.c' "int one(int x) { return x + 1; }`n"
+Set-File 'o''brien\two.c' "int two(int x) { return x * 2; }`n"
+Set-File 'o''brien\main.cpp' "#include <iostream>`nextern `"C`" int one(int), two(int);`nint main(int argc, char **) { std::cout << `"result `" << one(argc) + two(argc) << std::endl; return 5; }`n"
+Test-Mywc 'link-time optimization' 'o''brien' @('run') 5 @('result 4') @("It doesn't work", 'serial compilation', 'warning')
 
 New-Item -ItemType Directory "$Work\empty" | Out-Null
 Test-Mywc 'no project here' 'empty' @('build') 1 @('there is no CMakeLists.txt', 'mywc new hello')
@@ -279,10 +298,11 @@ $log = "$Work\watched\log.txt"
 function Start-Watch([string] $Folder, [string[]] $Arguments) {
     Remove-Item -LiteralPath $log, "$Work\stop.txt" -ErrorAction SilentlyContinue
     $all = ($Arguments | ForEach-Object { ConvertTo-Arg $_ }) -join ' '
-    # Powershell's own options come first; the other names are parameters of the script.
     $psi = New-Object System.Diagnostics.ProcessStartInfo "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe"
     $psi.Arguments = "-NoProfile -ExecutionPolicy Bypass -File `"$PSScriptRoot\ctrl-c.ps1`" -Program `"$bin\mywc.exe`" -Log `"$log`" -Stop `"$Work\stop.txt`""
     $psi.EnvironmentVariables['MYWC_ARGUMENTS'] = "watch $all"
+    $psi.EnvironmentVariables['MYWC_TMP'] = $env:TMP
+    $psi.EnvironmentVariables['TMP'] = $psi.EnvironmentVariables['TEMP'] = $plainTmp
     $psi.WorkingDirectory = "$Work\$Folder"
     $psi.UseShellExecute = $false
     $psi.CreateNoWindow = $true
@@ -293,13 +313,15 @@ function Get-Log {
     $s = New-Object IO.FileStream $log, 'Open', 'Read', 'ReadWrite'
     try { return (New-Object IO.StreamReader $s).ReadToEnd() } finally { $s.Close() }
 }
-# Waits until the log has a text that often.
+# Waits until the log has a text that often, but not if mywc ($p) has ended.
 function Wait-Log([string] $Name, [string] $Text, [int] $Count = 1) {
     $clock = [Diagnostics.Stopwatch]::StartNew()
     do {
+        $ended = $p.HasExited
         $now = Get-Log
         $found = [regex]::Matches($now, [regex]::Escape($Text)).Count
         if ($found -ge $Count) { Add-Result $Name $true "'$Text' after $($clock.ElapsedMilliseconds) ms"; return }
+        if ($ended) { break }
         Start-Sleep -Milliseconds 50
     } while ($clock.Elapsed.TotalSeconds -lt 60)
     Add-Result $Name $false "$found times '$Text' instead of $($Count): $now"

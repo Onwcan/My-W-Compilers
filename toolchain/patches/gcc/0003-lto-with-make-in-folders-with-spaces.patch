@@ -1,0 +1,87 @@
+Link with -flto=auto or -flto=N when GCC's own folder or the temporary folder has a space
+or an apostrophe in its path, and make is on PATH.
+
+GCC then writes a makefile for the parallel part and starts make. The compiler's path was
+in there without quotes ("C:/Users/John: No such file or directory"), and make split the
+names of the temporary files at the spaces. An apostrophe ended the quotes. CMake uses
+-flto=auto for link-time optimization, and mywc puts make on PATH for it.
+
+--- a/gcc/lto-wrapper.cc
++++ b/gcc/lto-wrapper.cc
+@@ -1407,6 +1407,20 @@
+   return errmsg == NULL && exit_status == 0 && err == 0;
+ }
+ 
++/* Write ARG to the makefile STREAM in single quotes, for the shell.  */
++
++static void
++print_quoted (FILE *stream, const char *arg)
++{
++  fputs (" '", stream);
++  for (; *arg; ++arg)
++    if (*arg == '\'')
++      fputs ("'\\''", stream);
++    else
++      fputc (*arg, stream);
++  fputc ('\'', stream);
++}
++
+ /* Execute gcc. ARGC is the number of arguments. ARGV contains the arguments. */
+ 
+ static void
+@@ -2102,7 +2116,11 @@
+ 	  char *input_name = input_names[i];
+ 	  /* If it's a pass-through or cached file do nothing.  */
+ 	  if (output_names[i])
+-	    continue;
++	    {
++	      if (parallel)
++		fprintf (mstream, "ltrans%u:\n", i);
++	      continue;
++	    }
+ 
+ 	  if (ltrans_cache)
+ 	    {
+@@ -2136,14 +2154,19 @@
+ 	  argv_ptr[5] = NULL;
+ 	  if (parallel)
+ 	    {
+-	      fprintf (mstream, "%s:\n\t@%s ", output_name, new_argv[0]);
+-	      for (j = 1; new_argv[j] != NULL; ++j)
+-		fprintf (mstream, " '%s'", new_argv[j]);
++	      /* The rules have short names, because make would split file names
++		 at spaces.  The path of the compiler can have spaces too.  */
++	      fprintf (mstream, "ltrans%u:\n\t@", i);
++	      for (j = 0; new_argv[j] != NULL; ++j)
++		print_quoted (mstream, new_argv[j]);
+ 	      /* If we are not preserving the ltrans input files then
+ 	         truncate them as soon as we have processed it.  This
+ 		 reduces temporary disk-space usage.  */
+ 	      if (!ltrans_cache && !save_temps)
+-		fprintf (mstream, " -truncate '%s'", input_name);
++		{
++		  fputs (" -truncate", mstream);
++		  print_quoted (mstream, input_name);
++		}
+ 	      fprintf (mstream, "\n");
+ 	    }
+ 	  else
+@@ -2167,13 +2190,14 @@
+ 	  struct pex_obj *pex;
+ 	  char jobs[32];
+ 
+-	  fprintf (mstream,
+-		   ".PHONY: all\n"
+-		   "all:");
++	  fprintf (mstream, ".PHONY: all");
++	  for (i = 0; i < nr; ++i)
++	    fprintf (mstream, " ltrans%u", i);
++	  fprintf (mstream, "\nall:");
+ 	  for (i = 0; i < nr; ++i)
+ 	    {
+ 	      int j = ltrans_priorities[i*2 + 1];
+-	      fprintf (mstream, " \\\n\t%s", output_names[j]);
++	      fprintf (mstream, " \\\n\tltrans%d", j);
+ 	    }
+ 	  fprintf (mstream, "\n");
+ 	  fclose (mstream);

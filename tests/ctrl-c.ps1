@@ -4,13 +4,15 @@
 
 .DESCRIPTION
   Ctrl+C goes to every program of a console, so this needs one of its own: start it with
-  CreateNoWindow. Exits with the program's exit code.
+  CreateNoWindow. Exits with the program's exit code. The program gets the temporary folder
+  in the variable MYWC_TMP, if there is one: Windows' C# compiler, which this script needs,
+  can't use folders with every letter.
 
 .PARAMETER Program
   Its arguments are in the variable MYWC_ARGUMENTS, because PowerShell would change them.
 
 .PARAMETER Log
-  Gets the program's output and error output.
+  Gets the program's output and error output, or an error of this script.
 
 .PARAMETER Stop
   As soon as this file is there, Ctrl+C is pressed.
@@ -22,6 +24,10 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
+trap {
+    [IO.File]::WriteAllText($Log, "ctrl-c.ps1: $_")
+    exit 1
+}
 Add-Type -TypeDefinition @'
 using System; using System.Diagnostics; using System.IO; using System.Runtime.InteropServices;
 public static class HiddenConsole {
@@ -57,4 +63,5 @@ public static class HiddenConsole {
     }
 }
 '@
+if ($env:MYWC_TMP) { $env:TMP = $env:TEMP = $env:MYWC_TMP }
 exit [HiddenConsole]::Run($Program, $env:MYWC_ARGUMENTS, $Log, $Stop)

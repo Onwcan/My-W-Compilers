@@ -504,14 +504,15 @@ Add-Result 'license files for every component' ($missingLic.Count -eq 0) $(
 
 # --- 10. A folder with a space -----------------------------------------------
 # As on a PC whose user name has a space: the toolchain's folder gets another name for a
-# moment (patches/gcc/0002). For windres, the .rc file and the -I folder have a space in
-# their paths too (patches/binutils/0001).
+# moment (patches/gcc/0002 and 0003). For windres, the .rc file and the -I folder have a
+# space in their paths too (patches/binutils/0001).
 $rcDir = Join-Path $Work 'my resources'
 New-Item -ItemType Directory -Force (Join-Path $rcDir 'inc dir') | Out-Null
 [IO.File]::WriteAllText((Join-Path $rcDir 'inc dir\value.h'), "#define VALUE 100`n")
 [IO.File]::WriteAllText((Join-Path $rcDir 'text.rc'), "#include `"value.h`"`nVALUE RCDATA { `"text from a resource`" }`n")
 $rcOut = Join-Path $rcDir 'text.o'
 $spaced = Join-Path (Split-Path $Toolchain) 'my tools'
+$old = @{}
 try {
     Rename-Folder $Toolchain (Split-Path $spaced -Leaf)
     $bin = Join-Path $spaced 'bin'
@@ -523,9 +524,24 @@ try {
     $ok = ($rc.Exit -eq 0) -and (Test-Path $rcOut) -and (Test-HasText $rcOut 'text from a resource')
     Add-Result 'folder with a space: windres' $ok $(
         if ($ok) { 'the resource is in the object file' } else { "$(Format-Exit $rc.Exit): $($rc.Output.Trim())" })
+
+    # With -flto=auto, GCC writes a makefile and starts make if it is on PATH
+    # (patches/gcc/0003). CMake uses this option. Without make, GCC gives a warning. An
+    # apostrophe is a special character in a makefile's commands, and a user name can have one.
+    $old = @{ PATH = $env:PATH; TMP = $env:TMP; TEMP = $env:TEMP }
+    $env:TMP = $env:TEMP = (New-Item -ItemType Directory -Force (Join-Path $Work "o'brien temp")).FullName
+    $makeDir = (New-Item -ItemType Directory -Force (Join-Path $Work 'my make')).FullName
+    Copy-Item (Tool 'mingw32-make.exe') (Join-Path $makeDir 'make.exe')
+    $env:PATH = "$makeDir;$env:PATH"
+    $c = Invoke-Proc (Tool 'gcc.exe') @('-O2', '-flto=auto', '-flto-partition=1to1', '-fno-inline', '-fno-ipa-cp', '-static',
+        'lto_main.c', 'lto_add.c', '-o', 'space_lto.exe')
+    $r = if ($c.Exit -eq 0) { Invoke-Proc (Join-Path $Work 'space_lto.exe') } else { $c }
+    Add-Result 'folder with a space: LTO with make' ($r.Output.Contains('lto: 42') -and -not $c.Output.Trim()) `
+        "gcc: $(Format-Exit $c.Exit) $($c.Output.Trim()); program: $($r.Output.Trim())"
 } catch {
     Add-Result 'folder with a space' $false "$_"
 } finally {
+    foreach ($name in $old.Keys) { Set-Item "Env:$name" $old[$name] }
     if (-not (Test-Path -LiteralPath $Toolchain)) {
         try { Rename-Folder $spaced (Split-Path $Toolchain -Leaf) } catch { Add-Result 'folder with a space: old name again' $false "$_" }
     }
