@@ -383,6 +383,24 @@ int main(void) { nullptr_t none = nullptr; printf("c23: %d %d\n", sign(-5), none
 Test-Program 'C23: nullptr_t and unreachable' 'gcc.exe' `
     @('-static', '-Wall', '-Werror', 'c23.c', '-o', 'c23.exe') 'c23.exe' @('c23: -1 1')
 
+# The source of the module comes with the toolchain, and it was empty in our Linux build once.
+Set-Content (Join-Path $Work 'import_std.cpp') -Encoding Ascii -Value @'
+import std;
+int main() { std::println("import std: {}", std::vector{1, 2, 3}); }
+'@
+Test-Program 'C++23: import std' 'g++.exe' `
+    @('-std=c++23', '-fmodules', '-static', '-fsearch-include-path', 'bits/std.cc', 'import_std.cpp', '-o', 'import_std.exe', '-lstdc++exp') `
+    'import_std.exe' @('import std: [1, 2, 3]')
+
+# GCC's configure script doesn't look for it when GCC is built on Linux (patches/gcc/0004).
+Set-Content (Join-Path $Work 'timespec.cpp') -Encoding Ascii -Value @'
+#include <cstdio>
+#include <ctime>
+int main() { std::timespec t{}; std::printf("base %d, %s", std::timespec_get(&t, TIME_UTC), t.tv_sec > 1700000000 ? "now" : "old"); }
+'@
+Test-Program 'C++17: std::timespec_get' 'g++.exe' `
+    @('-std=c++17', '-static', 'timespec.cpp', '-o', 'timespec.exe') 'timespec.exe' @('base 1, now')
+
 Test-Program 'OpenMP' 'gcc.exe' `
     @('-O2', '-static', '-fopenmp', 'openmp.c', '-o', 'openmp.exe') 'openmp.exe' `
     @('openmp: 500500', 'threads available: yes')

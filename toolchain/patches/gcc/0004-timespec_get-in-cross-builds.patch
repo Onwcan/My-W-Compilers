@@ -1,0 +1,35 @@
+libstdc++: look for timespec_get on Windows when GCC is built on another system.
+
+The configure script does it in a build on Windows only. Without the result, <ctime> has no
+std::timespec and no std::timespec_get, which C++17 requires.
+
+--- a/libstdc++-v3/crossconfig.m4
++++ b/libstdc++-v3/crossconfig.m4
+@@ -196,6 +196,7 @@
+     GLIBCXX_CHECK_STDLIB_SUPPORT
+     AC_CHECK_FUNCS(aligned_alloc posix_memalign memalign _aligned_malloc)
+     AC_CHECK_FUNCS(_wfopen)
++    AC_CHECK_FUNCS(timespec_get)
+     GCC_CHECK_TLS
+     ;;
+   *-netbsd* | *-openbsd*)
+--- a/libstdc++-v3/configure
++++ b/libstdc++-v3/configure
+@@ -45891,6 +45891,17 @@
+ fi
+ done
+ 
++    for ac_func in timespec_get
++do :
++  ac_fn_c_check_func "$LINENO" "timespec_get" "ac_cv_func_timespec_get"
++if test "x$ac_cv_func_timespec_get" = xyes; then :
++  cat >>confdefs.h <<_ACEOF
++#define HAVE_TIMESPEC_GET 1
++_ACEOF
++
++fi
++done
++
+ 
+ 
+    # Check whether --enable-tls was given.

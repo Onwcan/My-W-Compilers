@@ -483,6 +483,10 @@ impl Job {
         // Every source gets its own dependency file in `folder`. With -o they would all write
         // to the same one, so the exe's name goes to the linker instead.
         gcc.push("-MD".into());
+        if seen.iter().any(|a| a.to_string_lossy().starts_with("-fmodules")) {
+            // GCC 16 crashes if it has to list modules while --compile-std-module builds them.
+            gcc.push("-Mno-modules".into());
+        }
         gcc.push("-dumpdir".into());
         gcc.push(folder.join("").into());
         for part in [OsStr::new("-o"), new.as_os_str()] {

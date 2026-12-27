@@ -276,6 +276,8 @@ Add-Result 'run: second time from the cache' ($r.Exit -eq 42 -and $r.Out.Contain
     $first -eq $second) (Format-Run $r)
 [IO.File]::WriteAllText((Join-Path $Work 'print.cpp'), "#include <print>`nint main() { std::println(`"{}`", `"hello from println`"); }`n")
 Test-Run 'run: println of C++23' (Invoke-Proc $mywcpp @('run', '-std=c++23', 'print.cpp')) 0 @('hello from println')
+[IO.File]::WriteAllText((Join-Path $Work 'module std.cpp'), "import std;`nint main() { std::println(`"{}`", std::vector{1, 2, 3}); }`n")
+Test-Run 'run: import std' (Invoke-Proc $mywcpp @('run', '-std=c++23', '-fmodules', '--compile-std-module', 'module std.cpp')) 0 @('[1, 2, 3]')
 Test-Run 'run: C++' (Invoke-Proc $mywcpp @('run', 'hello.cpp')) 0 @('hello from C++, thread, exception')
 
 Set-Source 'multi\main.c' "#include <stdio.h>`n#include `"my value.h`"`nint util(void);`nint main(void) { printf(`"%d %d\n`", VALUE, util()); return 0; }"

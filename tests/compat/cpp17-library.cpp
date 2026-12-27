@@ -4,6 +4,8 @@
 #include <any>
 #include <charconv>
 #include <cmath>
+#include <complex>
+#include <ctime>
 #include <execution>
 #include <filesystem>
 #include <fstream>
@@ -76,6 +78,9 @@ int main() {
     check("gcd, lcm, clamp", std::gcd(12, 18) == 6 && std::lcm(4, 6) == 12 && std::clamp(9, 1, 5) == 5);
     check("special math functions", std::abs(std::riemann_zeta(2.0) - 1.6449340668482264) < 1e-12 && std::hypot(2.0, 3.0, 6.0) == 7);
     check("invoke, apply, not_fn", std::invoke(&std::string::size, "abc"s) == 3 && std::apply(std::plus<>(), std::pair(1, 2)) == 3 && std::not_fn([] { return false; })());
+    std::timespec now{};
+    check("timespec_get", std::timespec_get(&now, TIME_UTC) == TIME_UTC && now.tv_sec > 1700000000);
+    check("complex", std::abs(std::abs(std::acos(std::complex(2.0, 0.0)).imag()) - 1.3169578969248167) < 1e-12 && std::norm(std::proj(std::complex(3.0, 4.0))) == 25);
     std::shared_mutex mutex;
     std::shared_lock first(mutex), second(mutex);
     check("shared_mutex", first.owns_lock() && second.owns_lock());

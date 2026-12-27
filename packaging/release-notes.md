@@ -17,11 +17,12 @@ mywc test                  # builds, then runs the tests
 - **CMake and Ninja when you need them:** the first project asks before it downloads the official versions (54 MB), and checks them. `mywc tools install` does the same at any time, and the installer can do it too.
 - **Watch mode:** `mywc watch main.c` builds and runs again after every change. It works in projects too.
 - **VS Code:** `mywc init vscode` also sets up whole projects, for building, debugging and testing.
-- **`std::println`, stack traces and `import std` work** without extra options. Before, the linker stopped with "undefined reference".
+- **`std::println` and stack traces work** without extra options. Before, the linker stopped with "undefined reference".
+- **`import std` works:** `mywcpp run -std=c++23 -fmodules --compile-std-module main.cpp`. Before, the source of the module was missing.
 
 ### Fixed since 0.2.1
 
-- **C23:** `nullptr_t` and `unreachable()` from `<stddef.h>` were missing.
+- **C23 and C++17:** `nullptr_t` and `unreachable()` from `<stddef.h>` and `std::timespec_get` from `<ctime>` were missing.
 - **Link-time optimization** with `-flto=auto` works when a folder has a space or an apostrophe in its name, as in `C:\Users\John Smith`, and `make` is on PATH.
 
 ### Install

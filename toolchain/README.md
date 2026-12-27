@@ -46,6 +46,10 @@ some `.rc` files (`patches/binutils/0001`). The tests run all of them from such 
 One patch is mingw-w64's own, from after its version 14.0.0 (`patches/mingw-w64/0001`): C23's
 `nullptr_t` and `unreachable()` were missing, and C23 is GCC's default for C.
 
+Another one closes a gap of the Linux build (`patches/gcc/0004`): GCC's configure script
+looks for `timespec_get` on Windows only in a native build, and without it C++17's
+`std::timespec_get` is missing.
+
 ## What's in the toolchain
 
 - GCC 16.2.0 (C, C++, LTO), POSIX threads, SEH exceptions, UCRT

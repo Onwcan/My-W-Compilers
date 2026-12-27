@@ -210,8 +210,15 @@ s2_gcc() {
     CFLAGS="$HOST_CFLAGS" CXXFLAGS="$HOST_CFLAGS" LDFLAGS="$(manifest_ldflags)" \
     CFLAGS_FOR_TARGET="$TARGET_CFLAGS" CXXFLAGS_FOR_TARGET="$TARGET_CFLAGS"
   hide_build_options
+  # GCC adds -nostdinc++ for libstdc++ only when it builds with its own new compiler. Without
+  # it, the cross compiler's C++ headers get mixed with the new ones, and the module std fails.
+  # A variable for make isn't enough: GCC's Makefile doesn't pass those on (MAKEOVERRIDES).
+  sed -i "s/^RAW_CXX_FOR_TARGET=.*$TARGET-c++\$/& -nostdinc++/" Makefile
+  grep -q '^RAW_CXX_FOR_TARGET=.* -nostdinc++$' Makefile ||
+    die "GCC's Makefile has changed: can't add -nostdinc++ for libstdc++"
   make -j"$JOBS"
   make install DESTDIR="$OUT"
+  check_std_module "$TC"
   drop_build_dir s2-gcc
 }
 

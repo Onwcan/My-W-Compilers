@@ -425,6 +425,16 @@ hide_build_options() {
   mv gcc/configargs.h.new gcc/configargs.h
 }
 
+# check_std_module ROOT: "import std" needs the source of the modules std and std.compat. If
+# GCC can't compile them while it is built, it installs empty files instead and goes on.
+check_std_module() {
+  local m
+  for m in std std.compat; do
+    grep -q "^export module $m;" "$1"/include/c++/*/bits/"$m.cc" ||
+      die "the source of the C++ module $m is empty; the reason is in GCC's log, before \"Cannot compile\""
+  done
+}
+
 # install_default_manifest WINDRES LIBDIR: builds the default-manifest.o that GCC
 # links into every program. mingw-w64 doesn't ship one (WinLibs and MSYS2 take it
 # from a separate project), so the toolchain makes its own.

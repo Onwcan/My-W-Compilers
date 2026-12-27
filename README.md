@@ -229,8 +229,8 @@ clangd also has to be allowed to ask our compiler where its headers are. Start i
 - Programs link the runtime statically, so they run on other PCs without extra DLLs.
 - UTF-8 throughout: console output, and file names and paths with any letters.
 - A 256 MB stack in every build.
-- C23 and C++20 by default, and with `-std=c++23` also `std::println`, stack traces and
-  `import std`.
+- C23 and C++20 by default. With `-std=c++23` also `std::println` and stack traces, and
+  `import std` if you add `-fmodules --compile-std-module`.
 - Always the latest stable GCC, updated with `mywc update`.
 - Works in PowerShell, Windows Terminal, cmd, Git Bash and VS Code.
 
@@ -293,7 +293,7 @@ These are the defaults. Everything else is your command line as it is:
 | a UTF-8 manifest and start-up code | text and file names with any letters work |
 | a stack of 256 MB, for programs | deep recursion works as on Linux |
 | `-D__USE_MINGW_ANSI_STDIO=1` | `printf` follows the C standard, also for `long double` |
-| `-lstdc++exp`, for C++ | `std::println`, stack traces and `import std` work. A program without them stays the same |
+| `-lstdc++exp`, for C++ | `std::println`, stack traces and `import std` need it. A program without them stays the same |
 
 Your own options win: `mywc help` lists the options that turn a default off. `tests/test-compat.ps1`
 compares both command lines, and it tests what works of C11 to C++26.

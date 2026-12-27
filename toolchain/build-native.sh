@@ -178,6 +178,7 @@ s_gcc() {
   export am_cv_func_iconv=no
   make -j"$JOBS"
   make install DESTDIR="$OUT"
+  check_std_module "$TC"
   drop_build_dir gcc
 }
 
