@@ -396,7 +396,11 @@ Test-Program 'C++23: import std' 'g++.exe' `
 Set-Content (Join-Path $Work 'timespec.cpp') -Encoding Ascii -Value @'
 #include <cstdio>
 #include <ctime>
-int main() { std::timespec t{}; std::printf("base %d, %s", std::timespec_get(&t, TIME_UTC), t.tv_sec > 1700000000 ? "now" : "old"); }
+int main() {
+    std::timespec t{};
+    const int base = std::timespec_get(&t, TIME_UTC); // not inside printf: its arguments have no fixed order
+    std::printf("base %d, %s", base, t.tv_sec > 1700000000 ? "now" : "old");
+}
 '@
 Test-Program 'C++17: std::timespec_get' 'g++.exe' `
     @('-std=c++17', '-static', 'timespec.cpp', '-o', 'timespec.exe') 'timespec.exe' @('base 1, now')
