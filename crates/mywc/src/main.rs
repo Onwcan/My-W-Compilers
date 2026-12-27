@@ -7,13 +7,17 @@ mod doctor;
 mod explain;
 mod init;
 mod json;
+mod new;
 mod notices;
 mod pe;
+mod project;
 mod run;
 mod sha256;
 mod sign;
 mod toolchain;
+mod tools;
 mod update;
+mod watch;
 mod win;
 
 use std::ffi::{OsStr, OsString};
@@ -29,6 +33,7 @@ Build and run C and C++ programs with GCC.
   mywc main.c -o main           build main.exe; every gcc option works
   mywc run main.c               build and run in one step
   mywc run main.c -- one two    the same, with arguments for the program
+  mywc watch main.c             the same after every change, until Ctrl+C
   mywcpp main.cpp -o main       the same commands for C++
   mywc gdb main.exe             find bugs with gdb; build with -g first
   mywc init vscode              set up this folder for VS Code
@@ -40,10 +45,25 @@ Build and run C and C++ programs with GCC.
   mywc notices                  write the license notices to share with a program
   mywc help                     this text
 
-Options of run, before --:
+Projects with several files, described by a CMakeLists.txt:
+  mywc new hello                make a new project; --template shows the others
+  mywc build                    build the project in this folder
+  mywc test                     build it and run its tests
+  mywc run                      build it and start its program (also: mywc watch)
+  mywc tools install            get CMake and Ninja, which projects need (or remove)
+
+Options of run and watch, before --:
   --debug    for finding bugs: no optimization, checks in the C++ library
   --fast     full optimization, no debug information
-  --time     show the time and memory that the program used
+  --time     run only: show the time and memory that the program used
+
+Options for projects:
+  --project DIR       the project's folder, if it isn't this one
+  --config NAME       debug (default), release, or a configure preset of the project
+  --target NAME       which program or library, if there are several (not for test)
+  --clean             build everything again and forget the -D options
+  --verbose           show every command
+  -DNAME=VALUE        a setting for CMake; mywc remembers it until --clean
 
 Options for every build:
   --mywc-stack=SIZE   stack size, such as 8M (default: 256M)
@@ -100,6 +120,27 @@ fn dispatch(command: Language, mut args: Vec<OsString>) -> Result<i32> {
             let code = run::run(command, args.split_off(1))?;
             update::notice();
             Ok(code)
+        }
+        Some("watch") => watch::watch(command, args.split_off(1)),
+        Some("new") => new::new(command, &args[1..]),
+        Some("build") => {
+            let code = project::build(args.split_off(1))?;
+            update::notice();
+            Ok(code)
+        }
+        Some("test") => {
+            let code = project::test(args.split_off(1))?;
+            update::notice();
+            Ok(code)
+        }
+        Some("tools") => {
+            let code = tools::command(&args[1..]);
+            // The installer can start this in a window of its own.
+            if let Err(e) = &code {
+                eprintln!("mywc: {e}");
+            }
+            wait_in_own_window("");
+            Ok(code.unwrap_or(1))
         }
         Some("gdb") => Toolchain::find()?.debug(&args[1..], false),
         // VS Code starts its debugger with this option (vscode/launch.json). gcc has none

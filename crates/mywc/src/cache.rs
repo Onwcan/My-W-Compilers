@@ -39,23 +39,28 @@ impl Hash {
     }
 }
 
-/// `%LOCALAPPDATA%\My_W_Compilers\cache`
-pub fn root() -> Result<PathBuf> {
+/// `%LOCALAPPDATA%\My_W_Compilers`: everything that mywc keeps for this user.
+pub fn home() -> Result<PathBuf> {
     std::env::var_os("LOCALAPPDATA")
         .map(PathBuf::from)
         .filter(|p| p.is_absolute())
-        .map(|p| root_in(p, win::package_family()))
+        .map(|p| home_in(p, win::package_family()))
         .ok_or_else(|| "the variable LOCALAPPDATA isn't set; Windows normally sets it".into())
+}
+
+/// The programs of `mywc run`.
+pub fn root() -> Result<PathBuf> {
+    home().map(|home| home.join("cache"))
 }
 
 /// Windows deletes the own folder of a package together with the package, so nothing stays
 /// behind.
-fn root_in(local: PathBuf, package: Option<String>) -> PathBuf {
+fn home_in(local: PathBuf, package: Option<String>) -> PathBuf {
     let base = match package {
         Some(name) => local.join("Packages").join(name).join("LocalCache"),
         None => local,
     };
-    base.join("My_W_Compilers").join("cache")
+    base.join("My_W_Compilers")
 }
 
 /// Whether this is the first time, for messages that appear only once. An empty file in
@@ -66,7 +71,7 @@ pub fn first_time(folder: &Path, name: &str) -> bool {
 }
 
 /// Size and time of a file.
-fn state(path: &Path) -> io::Result<(u64, u128)> {
+pub fn state(path: &Path) -> io::Result<(u64, u128)> {
     let meta = fs::metadata(path)?;
     let time = meta.modified()?.duration_since(UNIX_EPOCH).unwrap_or_default();
     Ok((meta.len(), time.as_nanos()))
@@ -159,6 +164,13 @@ impl Program {
             writeln!(text, "absent {}", file.to_str()?).ok()?;
         }
         Some(text)
+    }
+
+    /// The files in the record.
+    pub fn files(&self) -> Vec<PathBuf> {
+        let record = fs::read_to_string(self.dir.join(RECORD)).unwrap_or_default();
+        let files = record.lines().skip(3).filter(|line| !line.starts_with("absent "));
+        files.filter_map(|line| line.splitn(4, ' ').nth(3)).map(PathBuf::from).collect()
     }
 
     /// Forgets the record, so that a failed build can't leave an old one behind.
@@ -326,11 +338,11 @@ mod tests {
     }
 
     #[test]
-    fn a_package_has_its_own_cache() {
-        let root = |package: Option<&str>| root_in("local".into(), package.map(String::from));
-        assert!(root(None).ends_with("local/My_W_Compilers/cache"));
-        let packaged = root(Some("My_1a2b"));
-        assert!(packaged.ends_with("local/Packages/My_1a2b/LocalCache/My_W_Compilers/cache"));
+    fn a_package_has_its_own_folder() {
+        let home = |package: Option<&str>| home_in("local".into(), package.map(String::from));
+        assert!(home(None).ends_with("local/My_W_Compilers"));
+        let packaged = home(Some("My_1a2b"));
+        assert!(packaged.ends_with("local/Packages/My_1a2b/LocalCache/My_W_Compilers"));
     }
 
     #[test]
@@ -380,6 +392,7 @@ mod tests {
         assert!(!program.is_fresh("key"));
         record();
         assert!(program.is_fresh("key"));
+        assert_eq!(program.files(), from_ref(&source));
 
         fs::write(&missing, "").unwrap(); // a file appears that wasn't there
         assert!(!program.is_fresh("key"));

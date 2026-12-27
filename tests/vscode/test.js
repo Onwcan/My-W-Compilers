@@ -1,5 +1,6 @@
 // Runs inside VS Code and uses a folder that "mywc init vscode" has set up, as a user would.
-// tests/test-vscode.ps1 starts it. Writes its results to the file in MYWC_RESULTS.
+// tests/test-vscode.ps1 starts it twice: for a folder with single files, and for a project
+// from "mywc new" (MYWC_PROJECT=1). Writes its results to the file in MYWC_RESULTS.
 const vscode = require('vscode');
 const fs = require('fs');
 const path = require('path');
@@ -111,6 +112,33 @@ async function finds(name, include) {
     }
 }
 
+/** Opens a file and puts a breakpoint into its line that ends with `text`. */
+async function breakpoint(name, text) {
+    const document = await open(name);
+    const line = document.getText().split('\n').findIndex((l) => l.trim().endsWith(text));
+    const place = new vscode.Location(document.uri, new vscode.Position(line, 0));
+    vscode.debug.addBreakpoints([new vscode.SourceBreakpoint(place)]);
+    return line;
+}
+
+/** Waits until the program stops at this line and returns its thread. */
+async function stopped(line) {
+    const stop = await until('a stop', 60, () => event('stopped') || event('terminated'));
+    expect(stop.event === 'stopped', 'it stopped, but only at its end');
+    const { stackFrames: [frame] } = await request('stackTrace', { threadId: stop.body.threadId });
+    const text = `${stop.body.reason}, ${frame.source && frame.source.path}:${frame.line}`;
+    expect(stop.body.reason === 'breakpoint' && frame.line === line + 1, text);
+    return { thread: stop.body.threadId, text };
+}
+
+async function noFalseErrors(name) {
+    const document = await open(name);
+    await sleep(3000);
+    const errors = vscode.languages.getDiagnostics(document.uri)
+        .filter((d) => d.severity === vscode.DiagnosticSeverity.Error);
+    return expect(errors.length === 0, `${errors.length} errors ${errors.map((e) => `${e.source}: ${e.message}`).join('; ')}`);
+}
+
 exports.run = async () => {
     vscode.debug.onDidTerminateDebugSession(() => ended++);
     vscode.debug.registerDebugAdapterTrackerFactory('cppdbg', {
@@ -126,6 +154,54 @@ exports.run = async () => {
         return `VS Code ${vscode.version}, C/C++ ${extension.packageJSON.version}`;
     });
 
+    await (process.env.MYWC_PROJECT ? project() : singleFiles());
+    await check('the end', async () => 'reached');
+};
+
+async function project() {
+    await check('project: build', async () => {
+        const { exitCode, text } = await build();
+        return expect(exitCode === 0 && fs.existsSync(file('out/mywc/debug/hello.exe')), text);
+    });
+    await check('project: test', async () => {
+        const { exitCode, text } = await task('workbench.action.tasks.runTask', 'mywc: test');
+        return expect(exitCode === 0 && text.includes('mywc: test'), text);
+    });
+    await check('project: run', async () => {
+        const { exitCode, text } = await task('workbench.action.tasks.runTask', 'mywc: run');
+        return expect(exitCode === 0, text);
+    });
+    await check('project: F5 stops in a function of another file', async () => {
+        const line = await breakpoint('src/greeting.cpp', 'name);');
+        const before = ended;
+        events.length = 0;
+        expect(await vscode.debug.startDebugging(folder, 'mywc: debug hello'), 'VS Code started the debugger');
+        const { thread, text } = await stopped(line);
+        await request('continue', { threadId: thread });
+        await until('the end of debugging', 30, () => ended > before);
+        return text;
+    });
+    await check('project: IntelliSense finds its own header', async () => {
+        const document = await open('src/main.cpp');
+        const at = document.positionAt(document.getText().indexOf('greeting(argc') + 1);
+        return until('the function', 90, async () => {
+            const found = await vscode.commands.executeCommand('vscode.executeDefinitionProvider', document.uri, at);
+            return (found || []).map((f) => (f.targetUri || f.uri).fsPath).find((f) => /greeting\.[ch]pp$/.test(f));
+        });
+    });
+    await check('project: no false errors', async () => `${await noFalseErrors('src/main.cpp')}, ${await noFalseErrors('tests/greeting_test.cpp')}`);
+    await check('project: a compiler error is marked in the file', async () => {
+        const document = await open('src/greeting.cpp');
+        fs.appendFileSync(file('src/greeting.cpp'), 'int x = nothing;\n');
+        const { exitCode, text } = await build();
+        expect(exitCode === 1, text);
+        const mark = await until('a mark of gcc', 20,
+            () => vscode.languages.getDiagnostics(document.uri).find((d) => d.source === 'gcc'));
+        return expect(mark.message.includes('nothing'), `line ${mark.range.start.line + 1}: ${mark.message}`);
+    });
+}
+
+async function singleFiles() {
     await check('build', async () => {
         await open('debug.cpp');
         const { exitCode, text } = await build();
@@ -147,17 +223,11 @@ exports.run = async () => {
 
     let thread, session;
     await check('F5 builds and stops at a breakpoint', async () => {
-        const document = await open('debug.cpp');
-        const line = document.getText().split('\n').findIndex((l) => l.trim().endsWith('// breakpoint'));
-        const place = new vscode.Location(document.uri, new vscode.Position(line, 0));
-        vscode.debug.addBreakpoints([new vscode.SourceBreakpoint(place)]);
+        const line = await breakpoint('debug.cpp', '// breakpoint');
         session = await debug('debug.cpp');
-        const stop = await until('a stop', 60, () => event('stopped') || event('terminated'));
-        expect(stop.event === 'stopped', 'it stopped, but only at its end');
-        thread = stop.body.threadId;
-        const { stackFrames: [frame] } = await request('stackTrace', { threadId: thread });
-        return expect(stop.body.reason === 'breakpoint' && frame.line === line + 1,
-            `${stop.body.reason}, ${frame.source && frame.source.path}:${frame.line}`);
+        const stop = await stopped(line);
+        thread = stop.thread;
+        return stop.text;
     });
     await check('variables are readable', async () => {
         const { stackFrames: [frame] } = await request('stackTrace', { threadId: thread });
@@ -209,12 +279,5 @@ exports.run = async () => {
             return /__GNUC__ 16\b/.test(text) && text;
         });
     });
-    await check('IntelliSense: no false errors', async () => {
-        const document = await open('debug.cpp');
-        await sleep(3000);
-        const errors = vscode.languages.getDiagnostics(document.uri)
-            .filter((d) => d.severity === vscode.DiagnosticSeverity.Error);
-        return expect(errors.length === 0, `${errors.length} errors ${errors.map((e) => `${e.source}: ${e.message}`).join('; ')}`);
-    });
-    await check('the end', async () => 'reached');
-};
+    await check('IntelliSense: no false errors', () => noFalseErrors('debug.cpp'));
+}

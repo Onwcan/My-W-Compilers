@@ -26,12 +26,24 @@ Use
      mywc main.c -o main        build main.exe
      mywc run main.c            build and run in one step
      mywcpp main.cpp -o main    the same for C++
+     mywc watch main.c          build and run again after every change
      mywc gdb main.exe          find bugs with gdb; build with -g first
      mywc init vscode           set up a project folder for VS Code
      mywc notices               write the license notices to share with a program
      mywc sign on               sign what you build with your own certificate, if you have one
      mywc update                install the newest version
      mywc help                  all commands and options
+
+Projects with several files
+---------------------------
+     mywc new hello             make the folder hello with a small project
+     cd hello
+     mywc run                   build it and start its program
+     mywc test                  build it and run its tests
+
+This needs CMake and Ninja. The first project asks before it downloads them from GitHub
+(54 MB); "mywc tools install" does the same at any time. These commands also work in other
+folders with a CMakeLists.txt.
 
 New versions
 ------------
@@ -63,7 +75,8 @@ Installed with setup.exe: open Windows' Settings > Apps > Installed apps, and un
 My_W_Compilers there.
 
 Unpacked from the zip: run install.ps1 as above, with -Remove at the end of the line. Then
-delete this folder and %LOCALAPPDATA%\My_W_Compilers, where "mywc run" keeps programs.
+delete this folder and %LOCALAPPDATA%\My_W_Compilers, where "mywc run" keeps programs, and
+mywc CMake and Ninja.
 
 Licenses
 --------

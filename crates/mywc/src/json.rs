@@ -1,4 +1,4 @@
-//! Reads JSON, as far as the list of releases needs it.
+//! Reads JSON, as far as GitHub's list of releases and CMake's answers need it.
 
 /// More levels than any answer that we read has.
 const MAX_DEPTH: u32 = 32;
@@ -59,7 +59,7 @@ impl Parser<'_> {
     /// Whether `word` comes next. If so, it is skipped.
     fn skip(&mut self, word: &str) -> bool {
         self.space();
-        let found = self.text[self.at..].starts_with(word.as_bytes());
+        let found = self.next_is(word.as_bytes());
         if found {
             self.at += word.len();
         }
@@ -124,6 +124,19 @@ impl Parser<'_> {
         }
     }
 
+    fn next_is(&self, word: &[u8]) -> bool {
+        self.text[self.at..].starts_with(word)
+    }
+
+    /// Four digits of a \u.
+    fn hex(&mut self) -> Option<u32> {
+        let digits = self.text.get(self.at..self.at + 4)?;
+        self.at += 4;
+        let digits = std::str::from_utf8(digits).ok()?;
+        digits.bytes().all(|b| b.is_ascii_hexdigit()).then_some(())?;
+        u32::from_str_radix(digits, 16).ok()
+    }
+
     fn string(&mut self) -> Option<String> {
         (self.text.get(self.at) == Some(&b'"')).then_some(())?;
         self.at += 1;
@@ -143,12 +156,19 @@ impl Parser<'_> {
                         b'b' => '\u{8}',
                         b'f' => '\u{c}',
                         b'u' => {
-                            let digits = self.text.get(self.at..self.at + 4)?;
-                            self.at += 4;
-                            let code = std::str::from_utf8(digits).ok()?;
-                            // Letters that need two of these don't matter in what we read.
-                            char::from_u32(u32::from_str_radix(code, 16).ok()?)
-                                .unwrap_or(char::REPLACEMENT_CHARACTER)
+                            let mut code = self.hex()?;
+                            // Letters beyond the first 65536, such as emoji, come as two halves.
+                            if (0xD800..0xDC00).contains(&code) && self.next_is(b"\\u") {
+                                let start = self.at;
+                                self.at += 2;
+                                match self.hex()? {
+                                    low @ 0xDC00..0xE000 => {
+                                        code = 0x10000 + ((code - 0xD800) << 10) + (low - 0xDC00);
+                                    }
+                                    _ => self.at = start,
+                                }
+                            }
+                            char::from_u32(code).unwrap_or(char::REPLACEMENT_CHARACTER)
                         }
                         b'"' | b'\\' | b'/' => char::from(escaped),
                         _ => return None,
@@ -174,6 +194,8 @@ mod tests {
         assert_eq!(json.get("a").unwrap().list().len(), 7);
         assert_eq!(json.get("a").unwrap().list()[2], Json::Truth(true));
         assert_eq!(json.get("b\nA\"/").unwrap().text(), Some("x \u{fffd} y\u{e9}"));
+        let emoji = Json::parse("\"\\ud83d\\ude00 \\ud83d\\u0041\"").unwrap();
+        assert_eq!(emoji.text(), Some("\u{1f600} \u{fffd}A"));
         assert_eq!(json.get("c"), None);
         assert_eq!(json.text(), None);
     }
@@ -185,8 +207,17 @@ mod tests {
         for end in 0..whole.len() {
             assert_eq!(Json::parse(&whole[..end]), None, "{}", &whole[..end]);
         }
-        for bad in ["[1,]", "[1 2]", "{\"a\" 1}", "{a:1}", "[] x", "\"\\x\"", "\"\\u00g0\"", "tru"]
-        {
+        for bad in [
+            "[1,]",
+            "[1 2]",
+            "{\"a\" 1}",
+            "{a:1}",
+            "[] x",
+            "\"\\x\"",
+            "\"\\u00g0\"",
+            "\"\\u+123\"",
+            "tru",
+        ] {
             assert_eq!(Json::parse(bad), None, "{bad}");
         }
         assert_eq!(Json::parse(&"[".repeat(100_000)), None);

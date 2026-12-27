@@ -1,10 +1,10 @@
 <#
 .SYNOPSIS
-  Takes the place of GitHub in the tests of "mywc update".
+  Takes the place of GitHub in the tests of "mywc update" and "mywc tools".
 
 .DESCRIPTION
   Answers only on this PC (127.0.0.1) and stops by itself after 15 minutes. Paths that end
-  with .exe get the installer, all others the list of releases.
+  with .exe or .zip get the installer, all others the list of releases.
 
 .PARAMETER Folder
   The list of releases is releases.json in there, and the installer setup.exe. Gets port.txt
@@ -27,7 +27,7 @@ while ((Get-Date) -lt $end) {
         $reader = New-Object IO.StreamReader $stream
         $request = @(while ($line = $reader.ReadLine()) { $line })
         [IO.File]::AppendAllText("$Folder\requests.txt", ($request -join "`n") + "`n`n")
-        $name = if ($request[0] -match '^GET \S+\.exe ') { 'setup.exe' } else { 'releases.json' }
+        $name = if ($request[0] -match '^GET \S+\.(exe|zip) ') { 'setup.exe' } else { 'releases.json' }
         $file = [IO.File]::OpenRead("$Folder\$name")
         try {
             $head = [Text.Encoding]::ASCII.GetBytes("HTTP/1.1 200 OK`r`nContent-Length: $($file.Length)`r`nConnection: close`r`n`r`n")

@@ -76,6 +76,41 @@ pub const TOOL_BLOCKED: &str = "\
 Windows Smart App Control blocked a part of My_W_Compilers. This preview isn't signed yet,
 so it works reliably only on PCs where Smart App Control is off. Run: mywc doctor";
 
+/// Before the reason why a program got no signature.
+pub const NOT_SIGNED: &str = "\
+this program isn't signed, so Smart App Control may block it";
+
+/// Shown when CMake can't set up a project.
+pub const SET_UP_FAILED: &str = "\
+CMake can't set up this project, so nothing was built. The messages above say why. To see
+everything that CMake does, add --verbose.";
+
+/// Shown when only the last step of a project's build fails.
+pub const LINK_FAILED: &str = "\
+every file compiled, but linking them failed. Typical causes: a function that is declared but
+not written anywhere, a source file that is missing in CMakeLists.txt, or a library that is
+missing in target_link_libraries.";
+
+/// The same, after the long text was shown once.
+pub const BLOCKED_AGAIN: &str =
+    "Windows Smart App Control blocked this program too. This is not a bug in your code.";
+
+/// Shown when a project that builds DLLs is set up.
+pub const PROJECT_WITH_DLLS: &str = "\
+this project builds DLLs in C++. By default, they and the programs have a C++ runtime each, so
+exceptions can't cross between them. If the project needs that: mywc build --mywc-dynamic";
+
+/// Shown by `mywc test` when there is nothing to test.
+pub const NO_TESTS: &str = "\
+this project has no tests. A test is a program that ends with 0 if everything is right.
+CMakeLists.txt names it like this, after enable_testing():
+  add_test(NAME my_test COMMAND my_test)";
+
+/// Shown when Smart App Control blocks tests of a project. Their names come first.
+pub const TESTS_BLOCKED: &str = "\
+Windows Smart App Control blocked them, so they didn't run. This is not a bug in your code:
+it checks every new program that has no trusted signature. \"mywc doctor\" explains more.";
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -81,14 +81,20 @@ impl Toolchain {
             Ok(status) => status.code().unwrap_or(1),
             Err(e) => return Err(cant_start(&compiler, &e)),
         };
-        // GCC reports a blocked part of itself only as a failed CreateProcess.
-        if code != 0
-            && win::smart_app_control() == win::SmartAppControl::On
+        if code != 0 {
+            self.explain_block();
+        }
+        Ok(code)
+    }
+
+    /// After a failed build: says so if Smart App Control blocks a part of the toolchain. GCC
+    /// itself reports only a failed CreateProcess.
+    pub fn explain_block(&self) {
+        if win::smart_app_control() == win::SmartAppControl::On
             && !self.blocked_programs().is_empty()
         {
             eprintln!("mywc: {}", explain::TOOL_BLOCKED);
         }
-        Ok(code)
     }
 
     /// Runs gdb and returns its exit code. `editor`: VS Code starts it, not a person.
@@ -106,7 +112,8 @@ impl Toolchain {
 
     /// The programs that take part in a build.
     fn programs(&self) -> Vec<PathBuf> {
-        let mut found = vec![self.bin().join("gcc.exe"), self.bin().join("g++.exe")];
+        let bin = ["gcc.exe", "g++.exe", "ar.exe", "ranlib.exe", "windres.exe"];
+        let mut found: Vec<PathBuf> = bin.iter().map(|name| self.bin().join(name)).collect();
         let tools = self.root.join(TARGET).join("bin");
         found.extend(["as.exe", "ld.exe"].map(|name| tools.join(name)));
         let versions = self.root.join("libexec").join("gcc").join(TARGET);

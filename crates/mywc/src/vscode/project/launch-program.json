@@ -1,0 +1,19 @@
+    {
+      "name": "mywc: debug @NAME@",
+      "type": "cppdbg",
+      "request": "launch",
+      "preLaunchTask": "mywc: build",
+      "program": "${workspaceFolder}/@PROGRAM@",
+      "args": [],
+      "cwd": "${workspaceFolder}",
+      "MIMode": "gdb",
+      // mywc starts the gdb of its own toolchain.
+      "miDebuggerPath": "mywc.exe",
+      "setupCommands": [
+        {
+          "description": "Show std::string, std::vector and other types readably",
+          "text": "-enable-pretty-printing",
+          "ignoreFailures": true
+        }
+      ]
+    }

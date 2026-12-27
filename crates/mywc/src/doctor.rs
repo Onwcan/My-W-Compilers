@@ -5,7 +5,7 @@ use std::process::Command;
 
 use crate::toolchain::Toolchain;
 use crate::win::{self, DevDrive, SmartAppControl};
-use crate::{cache, certificates, run, sign, update};
+use crate::{cache, certificates, run, sign, tools, update};
 
 /// Prints the results and counts the problems.
 struct Report {
@@ -28,7 +28,7 @@ impl Report {
 }
 
 /// Folders on PATH that contain `file`, each folder once.
-fn on_path(file: &str) -> Vec<PathBuf> {
+pub fn on_path(file: &str) -> Vec<PathBuf> {
     path_folders(|folder| folder.join(file).is_file())
 }
 
@@ -88,6 +88,7 @@ pub fn doctor() -> i32 {
             root.display()
         ));
     }
+    report.note(&tools::describe());
     match update::looks_by_itself() {
         Some(true) => report.note(
             "Once a day, mywc asks GitHub whether there is a new version. It only tells you.\n     \

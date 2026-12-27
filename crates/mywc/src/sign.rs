@@ -11,7 +11,7 @@ use crate::{cache, win};
 
 /// The file with the thumbprint of the chosen certificate.
 fn setting() -> Result<PathBuf> {
-    cache::root().map(|root| root.with_file_name("signing-certificate"))
+    cache::home().map(|home| home.join("signing-certificate"))
 }
 
 /// The thumbprint of the certificate that signs all builds, if the user has chosen one.

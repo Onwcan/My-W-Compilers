@@ -2,14 +2,18 @@
 
 My_W_Compilers collects nothing. There are no statistics, no crash reports and no accounts.
 
-`mywc` uses the internet for two things of its own, and both only ask GitHub, where the
-releases are:
+`mywc` uses the internet for three things of its own, and all of them only ask GitHub:
 
 - **Looking for a new version.** At most once a day, after you build or run something in a
   terminal, `mywc` asks GitHub for the list of releases. It only tells you about a new
   version and installs nothing by itself. The first question comes a day after `mywc` has told
   you about this.
 - **`mywc update`.** It asks for the same list and downloads the new installer.
+- **CMake and Ninja.** Projects with several files need these two programs. `mywc` downloads them
+  from their own release pages on GitHub (`Kitware/CMake` and `ninja-build/ninja`) after you say
+  yes to its question, run `mywc tools install`, or choose it on the installer's last page. It
+  never does this by itself, and never in scripts and CI runs unless they run `mywc tools
+  install`.
 
 What GitHub gets is an ordinary web request: the address of the page, the name `mywc`, and
 your internet address, as with every web page you open. Nothing about you, your PC, your code
@@ -36,5 +40,6 @@ can read it.
 
 ## Everything else
 
-`gcc`, `g++`, `gdb`, `make` and the other tools of the toolchain don't look for updates. The
+`gcc`, `g++`, `gdb`, `make` and the other tools of the toolchain don't look for updates. Neither
+do CMake and Ninja; a project's own `CMakeLists.txt` can tell CMake to download something. The
 programs you build contain nothing from us that uses the internet.

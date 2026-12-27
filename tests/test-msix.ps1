@@ -129,6 +129,10 @@ try {
     if ($Summary) { $options += '-Summary', $Summary }
     powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File "$PSScriptRoot\run-tests.ps1" $options | Out-Host
     Add-Result 'all tests of the zip' ($LASTEXITCODE -eq 0) "exit $LASTEXITCODE"
+    $options = @('-Install', $app.InstallLocation, '-PackageFamily', $app.PackageFamilyName, '-Work', "$Work\projects")
+    if ($Summary) { $options += '-Summary', $Summary }
+    powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File "$PSScriptRoot\test-projects.ps1" $options | Out-Host
+    Add-Result 'all tests of projects' ($LASTEXITCODE -eq 0) "exit $LASTEXITCODE"
     if ($VSCode) {
         $options = @('-Commands', (Split-Path $alias), '-Toolchain', "$($app.InstallLocation)\toolchain", '-Work', "$Work\vscode", '-Package')
         if ($Summary) { $options += '-Summary', $Summary }

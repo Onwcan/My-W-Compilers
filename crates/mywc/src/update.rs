@@ -1,4 +1,4 @@
-//! `mywc update`, and the notice that a new version is out. Nothing else in mywc uses the
+//! `mywc update`, and the notice that a new version is out. Only this and `mywc tools` use the
 //! internet. PRIVACY.md describes what is sent; keep it right.
 
 use std::ffi::OsString;
@@ -88,13 +88,6 @@ fn newest(list: &str) -> Option<Option<Release>> {
     Some(releases.max_by_key(|r| r.version))
 }
 
-/// `%LOCALAPPDATA%\My_W_Compilers`
-fn folder() -> Result<PathBuf> {
-    let mut folder = cache::root()?;
-    folder.pop();
-    Ok(folder)
-}
-
 fn test_server() -> Option<u16> {
     std::env::var(TEST_SERVER).ok()?.parse().ok()
 }
@@ -146,7 +139,7 @@ pub fn notice() {
     if (!watched && test_server().is_none()) || win::package_family().is_some() {
         return;
     }
-    let Ok(folder) = folder() else { return };
+    let Ok(folder) = cache::home() else { return };
     let asked = folder.join(ASKED);
     if folder.join(OFF).exists() {
         return;
@@ -184,7 +177,7 @@ pub fn notice() {
 /// Whether mywc looks for new versions by itself. Nothing in a package, where the Store
 /// does it.
 pub fn looks_by_itself() -> Option<bool> {
-    let off = folder().ok()?.join(OFF);
+    let off = cache::home().ok()?.join(OFF);
     win::package_family().is_none().then(|| !off.exists())
 }
 
@@ -193,7 +186,7 @@ pub fn update(args: &[OsString]) -> Result<i32> {
         println!("This mywc comes from the Microsoft Store, which keeps it up to date.");
         return Ok(0);
     }
-    let folder = folder()?;
+    let folder = cache::home()?;
     match args.iter().map(|a| a.to_str()).collect::<Vec<_>>()[..] {
         [] => install(&folder.join(DOWNLOADS)),
         [Some("off")] => {
@@ -221,8 +214,8 @@ pub fn update(args: &[OsString]) -> Result<i32> {
     }
 }
 
-/// Runs curl in the terminal. It prints its own errors.
-fn download((program, args): (PathBuf, Vec<OsString>), what: &str) -> Result<()> {
+/// Runs curl in the terminal. It prints its own errors. `page`: where a browser finds the file.
+fn download((program, args): (PathBuf, Vec<OsString>), what: &str, page: &str) -> Result<()> {
     let status = Command::new(&program)
         .args(args)
         .status()
@@ -232,9 +225,24 @@ fn download((program, args): (PathBuf, Vec<OsString>), what: &str) -> Result<()>
     }
     Err(format!(
         "can't download {what}, so nothing was changed. Is this PC online? After error 403, \
-         GitHub wants a break of up to an hour. You can also use the browser: \
-         https://github.com/{REPOSITORY}/releases"
+         GitHub wants a break of up to an hour. You can also use the browser: {page}"
     ))
+}
+
+/// Downloads a large file from GitHub and checks that it is the right one.
+pub fn fetch(path: &str, file: &Path, sha256: &str, what: &str, page: &str) -> Result<()> {
+    let progress = if std::io::stderr().is_terminal() { "--progress-bar" } else { "-sS" };
+    let limits = [progress, "--max-filesize", "1G", "--speed-limit", "1000", "--speed-time", "30"];
+    download(curl("https://github.com", path, file, &limits), what, page)?;
+    let data = fs::read(file).map_err(|e| format!("can't read {}: {e}", file.display()))?;
+    if sha256::hex(&data) != sha256 {
+        let _ = fs::remove_file(file);
+        return Err(format!(
+            "what was downloaded isn't {what} (its SHA-256 is different), so mywc deleted it and \
+             changed nothing. Try again later"
+        ));
+    }
+    Ok(())
 }
 
 fn install(downloads: &Path) -> Result<i32> {
@@ -243,7 +251,8 @@ fn install(downloads: &Path) -> Result<i32> {
     fs::create_dir_all(downloads)
         .map_err(|e| format!("can't create the folder {}: {e}", downloads.display()))?;
     let answer = downloads.join(ANSWER);
-    download(ask(&answer, &["-sS"]), "the list of versions")?;
+    let releases = format!("https://github.com/{REPOSITORY}/releases");
+    download(ask(&answer, &["-sS"]), "the list of versions", &releases)?;
     let list = fs::read_to_string(&answer).ok().and_then(|list| newest(&list));
     let release = list.ok_or("GitHub's list of versions isn't readable; try again later")?;
 
@@ -269,16 +278,7 @@ fn install(downloads: &Path) -> Result<i32> {
     println!("Downloading version {version}; this is {own}.");
     let setup = downloads.join(version.installer());
     let path = format!("/{REPOSITORY}/releases/download/v{version}/{}", version.installer());
-    let progress = if std::io::stderr().is_terminal() { "--progress-bar" } else { "-sS" };
-    let limits = [progress, "--max-filesize", "1G", "--speed-limit", "1000", "--speed-time", "30"];
-    download(curl("https://github.com", &path, &setup, &limits), "the installer")?;
-    let data = fs::read(&setup).map_err(|e| format!("can't read {}: {e}", setup.display()))?;
-    if sha256::hex(&data) != sha256 {
-        let _ = fs::remove_file(&setup);
-        return Err("the downloaded installer isn't the file that GitHub describes (its SHA-256 \
-                    is different), so mywc deleted it and changed nothing. Try again later"
-            .into());
-    }
+    fetch(&path, &setup, &sha256, "the installer that GitHub describes", &page)?;
     win::mark_as_download(&setup, &page);
 
     // /SILENT shows the progress and asks only if there is a problem. The installer must not

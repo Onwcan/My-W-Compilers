@@ -7,10 +7,14 @@ use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
 use std::os::windows::io::AsRawHandle;
 use std::path::{Path, PathBuf};
 use std::process::Child;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 /// `ERROR_SYSTEM_INTEGRITY_POLICY_VIOLATION`: Smart App Control refused to start a file.
 pub const ERROR_BLOCKED: i32 = 4551;
+
+/// `ERROR_SHARING_VIOLATION`: another program uses a file, or the file is a program that runs.
+pub const ERROR_IN_USE: i32 = 32;
 
 const SEM_FAILCRITICALERRORS: u32 = 0x0001;
 const SEM_NOGPFAULTERRORBOX: u32 = 0x0002;
@@ -166,6 +170,31 @@ pub fn leave_ctrl_c_to_program() {
     unsafe { SetConsoleCtrlHandler(ignore_ctrl_c, 1) };
 }
 
+/// Ctrl+C ends mywc again, for a question that waits for an answer.
+pub fn take_ctrl_c_back() {
+    // SAFETY: as above. If the handler isn't there, nothing happens.
+    unsafe { SetConsoleCtrlHandler(ignore_ctrl_c, 0) };
+}
+
+static CTRL_C: AtomicBool = AtomicBool::new(false);
+
+extern "system" fn note_ctrl_c(event: u32) -> i32 {
+    let ours = event <= 1;
+    CTRL_C.fetch_or(ours, Ordering::Relaxed);
+    i32::from(ours)
+}
+
+/// From now on, `ctrl_c_pressed` tells about Ctrl+C. The program that runs gets it too.
+pub fn watch_ctrl_c() {
+    // SAFETY: the handler is a plain function that lives as long as the process, and it only
+    // sets a flag.
+    unsafe { SetConsoleCtrlHandler(note_ctrl_c, 1) };
+}
+
+pub fn ctrl_c_pressed() -> bool {
+    CTRL_C.load(Ordering::Relaxed)
+}
+
 /// The console's output code page, or 0 without a console.
 pub fn console_code_page() -> u32 {
     // SAFETY: no arguments, no side effects.
@@ -213,16 +242,40 @@ impl Drop for Utf8Console {
 /// example), so that no program is left running unseen. Programs that `child` starts
 /// itself are not affected.
 pub fn end_with_us(child: &Child) {
-    let limits =
-        JobLimits { flags: JOB_KILL_ON_CLOSE | JOB_SILENT_BREAKAWAY_OK, ..JobLimits::default() };
+    // The job handle stays open on purpose: Windows closes it when mywc ends, which is what
+    // ends the child.
+    new_job(child, JOB_KILL_ON_CLOSE | JOB_SILENT_BREAKAWAY_OK);
+}
+
+/// Puts `child` into a new job, which ends its programs when its handle is closed.
+fn new_job(child: &Child, flags: u32) -> *mut c_void {
+    let limits = JobLimits { flags, ..JobLimits::default() };
     let size = std::mem::size_of::<JobLimits>() as u32;
     // SAFETY: `limits` has the size and layout that this information class needs, and
-    // `child` keeps its handle open. The job handle stays open on purpose: Windows
-    // closes it when mywc ends, which is what ends the child.
+    // `child` keeps its handle open.
     unsafe {
         let job = CreateJobObjectW(std::ptr::null(), std::ptr::null());
         if !job.is_null() && SetInformationJobObject(job, JOB_EXTENDED_LIMITS, &limits, size) != 0 {
             AssignProcessToJobObject(job, child.as_raw_handle());
+        }
+        job
+    }
+}
+
+/// A program and everything that it starts. All of it ends with this value, or with mywc.
+pub struct Group(*mut c_void);
+
+impl Group {
+    pub fn new(child: &Child) -> Group {
+        Group(new_job(child, JOB_KILL_ON_CLOSE))
+    }
+}
+
+impl Drop for Group {
+    fn drop(&mut self) {
+        if !self.0.is_null() {
+            // SAFETY: the handle is ours and gets closed only here.
+            unsafe { CloseHandle(self.0) };
         }
     }
 }

@@ -1,0 +1,37 @@
+// Made by "mywc init vscode". Change it as you like.
+{
+  "version": "2.0.0",
+  "tasks": [
+    {
+      "label": "mywc: build",
+      "detail": "Build the project, ready for debugging",
+      "type": "process",
+      "command": "mywc",
+      "args": ["build"],
+      "options": { "cwd": "${workspaceFolder}" },
+      "problemMatcher": "$gcc",
+      "group": { "kind": "build", "isDefault": true }
+    },
+    {
+      "label": "mywc: test",
+      "detail": "Build the project and run its tests",
+      "type": "process",
+      "command": "mywc",
+      "args": ["test"],
+      "options": { "cwd": "${workspaceFolder}" },
+      "problemMatcher": "$gcc",
+      "group": { "kind": "test", "isDefault": true }
+    },
+    {
+      "label": "mywc: run",
+      "detail": "Build and run the program in the terminal",
+      "type": "process",
+      "command": "mywc",
+      // Arguments for the program come after "--": "run", "--", "one", "two"
+      "args": ["run"],
+      "options": { "cwd": "${workspaceFolder}" },
+      "problemMatcher": "$gcc",
+      "presentation": { "focus": true }
+    }
+  ]
+}

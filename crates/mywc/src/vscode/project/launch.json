@@ -1,0 +1,7 @@
+// Made by "mywc init vscode", with one entry for each program. Change it as you like.
+{
+  "version": "0.2.0",
+  "configurations": [
+@PROGRAMS@
+  ]
+}

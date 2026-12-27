@@ -15,8 +15,8 @@ security feature left on.
 My_W_Compilers is not a new compiler. It packages a Windows build of GCC
 (MinGW-w64 with the UCRT runtime), built from source in CI, and adds two small
 commands written in Rust: `mywc` for C and `mywcpp` for C++. They work like `gcc`
-and `g++`, add a `run` command, and come with defaults that fix MinGW's well-known
-problems.
+and `g++`, add a `run` command and commands for projects with several files, and come with
+defaults that fix MinGW's well-known problems.
 
 ## Why
 
@@ -104,6 +104,10 @@ arguments (after `--`) and input through to the program, and explains crashes in
 of printing a bare exit code. `run --debug` and `run --fast` choose how the program is
 built, and `run --time` shows its time and memory.
 
+`mywc watch main.c` builds and runs again after every change of the file or its headers. It
+ends the old program first, together with everything that program has started, and it starts
+nothing while the code has errors. Ctrl+C ends it.
+
 `mywc gdb main.exe` starts the toolchain's gdb. Build with `-g` first.
 
 `mywc notices` writes `THIRD-PARTY-NOTICES.txt`, the license notices to put next to a
@@ -115,6 +119,40 @@ Control, Microsoft Defender and Dev Drive) and explains what it finds.
 
 If you build a server, Windows Firewall asks about it when it starts for the first time.
 Cancel is fine when only your own PC connects to it. `mywc` never changes the firewall.
+
+### Projects
+
+New in v0.3. For programs with several files, `mywc` uses [CMake](https://cmake.org) and
+[Ninja](https://ninja-build.org):
+
+```powershell
+mywc new hello             # makes the folder hello with a small project
+cd hello
+mywc run                   # builds what changed, then starts the program
+mywc test                  # builds, then runs the tests
+mywc build --config release
+```
+
+`mywc new --template` shows the four templates: a console program or a static library, in C or
+C++. Each has a test and works at once. `mywcpp new` starts with C++, and `--vscode` adds the
+settings for VS Code. The files belong to you, without any conditions.
+
+The commands work in every folder with a `CMakeLists.txt`, also in projects that weren't made
+with `mywc`, as long as they can be built with GCC:
+
+- Everything that `mywc` builds is in `out/mywc`. No other tool uses that folder, and git
+  ignores it. The rest of the project stays as it is.
+- Programs get the same defaults as with `mywc main.c`. Arguments for the program come after
+  `--`, and `run` returns its exit code.
+- After you move the project or change the compiler, `mywc` sets it up again by itself.
+- `--config` takes `debug`, `release` or a configure preset of the project, `--target` one of
+  several programs, and `-DNAME=VALUE` a setting for CMake. `mywc help` has the rest.
+- `mywc watch` works for projects too.
+
+CMake and Ninja aren't part of the download. The first project asks before it gets the official
+versions from GitHub (54 MB) and checks them against fixed checksums. `mywc tools install` does
+the same at any time, and `mywc tools remove` deletes them. If you have CMake 3.25 and Ninja
+1.11 or newer on PATH, `mywc` uses those.
 
 ### Updates
 
@@ -164,9 +202,26 @@ then. With a `.c` or `.cpp` file open:
 - **F5** builds and debugs it with gdb. The program runs in VS Code's terminal.
 - **Terminal > Run Task > mywc: run** builds and runs it in the terminal.
 
+In a project with a `CMakeLists.txt`, the same command (or `mywc new --vscode`) makes settings
+for the whole project: **Ctrl+Shift+B** builds it, **F5** debugs one of its programs, and there
+are tasks for `mywc run` and `mywc test`. Run it again after you add a program.
+
 The settings are in `.vscode`, and you can change them as you like. They name only the
 command `mywc` and no folder of your PC, so they stay right after an update and work for
 everybody who gets your project. `mywc` never overwrites settings that are there already.
+
+### Other editors
+
+`mywc build` writes `compile_commands.json`, which tells editors how every file is compiled.
+For editors that use clangd, put a file named `.clangd` into the project:
+
+```yaml
+CompileFlags:
+  CompilationDatabase: out/mywc/debug
+```
+
+clangd also has to be allowed to ask our compiler where its headers are. Start it with
+`--query-driver=` and the path of `toolchain\bin\g*.exe` in the folder that `mywc doctor` shows.
 
 ## Planned features
 
@@ -193,13 +248,14 @@ deals with this openly:
 
 ## Status
 
-v0.2.1 is the newest preview. Next is v0.3, with projects. v1.0 needs signed files.
+v0.2.1 is the newest preview. v0.3, with projects, is in the works: this page already describes
+it. v1.0 needs signed files.
 
 | Milestone | What it brings |
 |---|---|
 | v0.1 | First preview for early testers: the `mywc` front-end with our own GCC build, unsigned |
 | v0.2 | Second preview: installer, updates, setup for VS Code, signing with your own certificate; still unsigned. v0.2.1 fixes text in gdb, old encodings in gcc, and a page of the installer |
-| v0.3 | Projects with several files: `mywc new`, `build`, `test` and `watch`, with CMake and Ninja; still unsigned |
+| v0.3 | Projects with several files: `mywc new`, `build` and `test`, with CMake and Ninja; `mywc watch`; still unsigned |
 | v1.0 | Every file signed, and the winget package |
 | v1.1 | Safety checks (`--check`), Scoop and Chocolatey |
 
@@ -235,17 +291,20 @@ cargo build --release
 ./packaging/get-toolchain.ps1 -Out C:\t\toolchain
 ./packaging/make-zip.ps1 -Toolchain C:\t\toolchain\mingw64 -Mywc target\release\mywc.exe -Out C:\t\out
 ./tests/run-tests.ps1 -Install C:\t\out\My_W_Compilers -Work C:\t\work
+./tests/test-projects.ps1 -Install C:\t\out\My_W_Compilers -Work C:\t\projects
 ./packaging/setup/make-setup.ps1 -Folder C:\t\out\My_W_Compilers -Out C:\t\setup
 ```
 
-The last line makes the installer. It downloads Inno Setup, checks it, and unpacks it into
-the output folder.
+`test-projects.ps1` downloads CMake and Ninja into its work folder. The last line makes the
+installer. It downloads Inno Setup, checks it, and unpacks it into the output folder.
 
 ## Repository layout
 
 ```
 crates/mywc/         the front-end: mywc and mywcpp
-resources/           files that mywc links into programs: UTF-8 manifest, start-up code
+resources/           files that mywc links into programs: UTF-8 manifest, start-up code; and
+                     the compiler settings for CMake
+templates/           the projects that "mywc new" makes
 packaging/           puts mywc and the toolchain together into the zip; in setup/ the
                      installer, and in msix/ a Microsoft Store package (a trial)
 tests/               tests of the finished folder, with sample programs; in vscode/ a test
@@ -272,9 +331,9 @@ request. Code, comments and docs are in English.
 ## License
 
 My_W_Compilers' own code is licensed under the [Apache License 2.0](LICENSE). Files
-that end up inside the programs you build, such as the default manifest, use
-[0BSD](https://spdx.org/licenses/0BSD.html) instead, so you never need to ship our
-notice. Each of them says so in an SPDX line.
+that end up inside the programs you build, such as the default manifest, and the templates of
+`mywc new` use [0BSD](https://spdx.org/licenses/0BSD.html) instead, so you never need to ship
+our notice.
 
 The toolchain keeps its components' own licenses: GPL-3.0-or-later for GCC, binutils,
 gdb, make, gendef and genidl, LGPL-2.1-or-later for widl and libiconv, PSF-2.0 for Python, and
@@ -284,3 +343,6 @@ thanks to the GCC Runtime Library Exception. They do contain small parts of ming
 runtime and its thread library, winpthreads), whose permissive licenses ask for their
 notices to come along. If you share a program, run `mywc notices` and put the file that it
 writes, `THIRD-PARTY-NOTICES.txt`, next to the program.
+
+CMake (BSD-3-Clause) and Ninja (Apache-2.0) come from their makers and aren't part of our
+releases.

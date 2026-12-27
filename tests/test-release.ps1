@@ -5,12 +5,13 @@
 
 .DESCRIPTION
   Unpacks the zip, marks its files as downloaded from the internet (as File Explorer does),
-  and runs three test scripts of this repository. tests\test-setup.ps1 installs and
+  and runs four test scripts of this repository. tests\test-setup.ps1 installs and
   uninstalls My_W_Compilers for the current user, without the installer's pages, and puts the
-  user's PATH back. Then toolchain\test\run-tests.ps1 with -CleanPC and tests\run-tests.ps1
-  test the unpacked zip. Changes no other settings. Needs only this repository's tests and
-  toolchain\test folders and the PowerShell that comes with Windows. Exits with 1 if a test
-  fails.
+  user's PATH back. Then toolchain\test\run-tests.ps1 with -CleanPC, tests\run-tests.ps1 and
+  tests\test-projects.ps1 test the unpacked zip. The last one needs the internet: it lets mywc
+  download CMake and Ninja (54 MB) into -Out. Changes no other settings. Needs only this
+  repository's tests and toolchain\test folders and the PowerShell that comes with Windows.
+  Exits with 1 if a test fails.
 
   Smart App Control blocks unsigned programs where it is on, so an unsigned release can't be
   tested there. This script says so and stops.
@@ -100,5 +101,6 @@ Unblock-File $Setup
 $ok = Invoke-Tests 'installer' "$repo\tests\test-setup.ps1" @('-Setup', $Setup, '-Folder', $install)
 $ok = (Invoke-Tests 'toolchain' "$repo\toolchain\test\run-tests.ps1" @('-Toolchain', "$install\toolchain", '-CleanPC')) -and $ok
 $ok = (Invoke-Tests 'mywc' "$repo\tests\run-tests.ps1" @('-Install', $install)) -and $ok
+$ok = (Invoke-Tests 'projects' "$repo\tests\test-projects.ps1" @('-Install', $install)) -and $ok
 Write-Result $(if ($ok) { 'PASSED' } else { 'FAILED' })
 exit [int](-not $ok)

@@ -59,9 +59,11 @@ Source: "{#FileList}"; DestDir: "{app}\share"; DestName: "installed-files.txt"; 
 
 [Run]
 Filename: "{app}\bin\mywc.exe"; Parameters: "doctor"; Description: "Check the setup now (mywc doctor)"; Flags: postinstall nowait skipifsilent
+; The same as PRIVACY.md says. Later, the first project asks for it, or "mywc tools install".
+Filename: "{app}\bin\mywc.exe"; Parameters: "tools install"; Description: "Download CMake and Ninja now, for projects with several files (54 MB, from GitHub)"; Flags: postinstall nowait skipifsilent unchecked; Check: ToolsAreMissing
 
 [UninstallDelete]
-; The programs that "mywc run" keeps.
+; The programs that "mywc run" keeps, and CMake and Ninja if mywc has downloaded them.
 Type: filesandordirs; Name: "{localappdata}\{#Name}"
 
 [Code]
@@ -70,6 +72,11 @@ var
 
 function SetEnvironmentVariable(Name, Value: string): Boolean;
 external 'SetEnvironmentVariableW@kernel32.dll stdcall';
+
+function ToolsAreMissing: Boolean;
+begin
+  Result := not DirExists(ExpandConstant('{localappdata}\{#Name}\tools'));
+end;
 
 procedure InitializeWizard;
 var

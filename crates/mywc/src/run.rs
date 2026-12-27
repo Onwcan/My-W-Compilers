@@ -1,17 +1,19 @@
-//! `mywc run`: builds a program into the cache if needed, and runs it.
+//! `mywc run`: builds a program into the cache if needed, and runs it. `mywc watch` builds the
+//! same way.
 
 use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Child, Command};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Instant, SystemTime};
 
 use crate::args::{self, Language, Own, Result};
 use crate::cache::{self, Hash, Program};
 use crate::toolchain::Toolchain;
-use crate::{explain, pe, sign, win};
+use crate::{explain, pe, project, sign, win};
 
 /// Exit code when Windows refuses to start the program; shells use it the same way.
-const CANT_START: i32 = 126;
+pub const CANT_START: i32 = 126;
 
 /// Files that remember which explanations were shown already.
 const SAC_EXPLAINED: &str = "smart-app-control-explained";
@@ -57,7 +59,8 @@ struct Request {
 }
 
 impl Request {
-    fn parse(mut args: Vec<OsString>) -> Result<Request> {
+    /// `verb`: "run" or "watch".
+    fn parse(verb: &str, mut args: Vec<OsString>) -> Result<Request> {
         let program = match args.iter().position(|a| a == "--") {
             Some(at) => {
                 let program = args.split_off(at + 1);
@@ -68,11 +71,10 @@ impl Request {
         };
         let (own, args) = Own::take(args)?;
         if own.timestamp.is_some() {
-            return Err(
-                "--mywc-timestamp is for programs that you share, so run doesn't take it. \
-                        Build without run: mywc main.c -o main"
-                    .into(),
-            );
+            return Err(format!(
+                "--mywc-timestamp is for programs that you share, so {verb} doesn't take it. \
+                 Build without {verb}: mywc main.c -o main"
+            ));
         }
         let mut request =
             Request { profile: Profile::Default, time: false, own, build: Vec::new(), program };
@@ -89,20 +91,21 @@ impl Request {
 }
 
 /// Options that make no sense for a program that is built into the cache and started.
-fn refuse(args: &[OsString]) -> Result<()> {
+fn refuse(verb: &str, args: &[OsString]) -> Result<()> {
     for arg in args {
         let arg = arg.to_string_lossy();
         if arg.starts_with("-o") || arg.starts_with("--output") {
-            return Err("run keeps the program in its own cache, so it takes no -o. To get an \
-                        exe of your own, build without run: mywc main.c -o main"
-                .into());
+            return Err(format!(
+                "{verb} keeps the program in its own cache, so it takes no -o. To get an exe of \
+                 your own, build without {verb}: mywc main.c -o main"
+            ));
         }
         let other = matches!(
             &*arg,
             "-c" | "-S" | "-E" | "-r" | "-shared" | "--shared" | "-mdll" | "-fsyntax-only"
         );
         if other || arg.starts_with("-M") || arg.starts_with("-dump") {
-            return Err(format!("{arg} doesn't build a program, so run can't use it"));
+            return Err(format!("{arg} doesn't build a program, so {verb} can't use it"));
         }
     }
     Ok(())
@@ -288,18 +291,12 @@ fn files_named(args: &[OsString]) -> (Vec<PathBuf>, Vec<PathBuf>) {
     (there, absent)
 }
 
-/// Stands for everything that decides the result, apart from the contents of the files:
-/// this mywc, the toolchain, the folder, the variables and the command line.
-fn build_key(
-    toolchain: &Toolchain,
-    compiler: &Path,
-    args: &[OsString],
-    seen: &[OsString],
-    certificate: &str,
-) -> String {
+/// Stands for this mywc, these programs, the files that get linked into every program, and the
+/// variables that change what GCC does.
+pub fn tools_key(toolchain: &Toolchain, programs: &[&Path]) -> Hash {
     let mut key = Hash::new();
     key.add(env!("CARGO_PKG_VERSION").as_bytes());
-    let mut parts = vec![compiler.to_path_buf()];
+    let mut parts: Vec<PathBuf> = programs.iter().map(PathBuf::from).collect();
     for folder in [toolchain.link.dir.clone(), toolchain.link.dir.join("utf8")] {
         parts.extend(std::fs::read_dir(folder).into_iter().flatten().flatten().map(|e| e.path()));
     }
@@ -310,11 +307,24 @@ fn build_key(
             key.add(format!("{} {:?}", meta.len(), meta.modified().ok()).as_bytes());
         }
     }
-    if let Ok(folder) = std::env::current_dir() {
-        key.add(folder.as_os_str().as_encoded_bytes());
-    }
     for name in GCC_VARIABLES {
         key.add(std::env::var_os(name).unwrap_or_default().as_encoded_bytes());
+    }
+    key
+}
+
+/// Stands for everything that decides the result, apart from the contents of the files:
+/// this mywc, the toolchain, the folder, the variables and the command line.
+fn build_key(
+    toolchain: &Toolchain,
+    compiler: &Path,
+    args: &[OsString],
+    seen: &[OsString],
+    certificate: &str,
+) -> String {
+    let mut key = tools_key(toolchain, &[compiler]);
+    if let Ok(folder) = std::env::current_dir() {
+        key.add(folder.as_os_str().as_encoded_bytes());
     }
     for arg in args.iter().chain([&"--".into()]).chain(seen) {
         key.add(arg.as_encoded_bytes());
@@ -323,43 +333,96 @@ fn build_key(
     key.hex()
 }
 
-pub fn run(command: Language, args: Vec<OsString>) -> Result<i32> {
-    let mut request = Request::parse(args)?;
-    request.build = expand_wildcards(request.build)?;
-    let seen = args::expand_files(&request.build);
-    refuse(&seen)?;
-    let inputs: Vec<OsString> =
-        args::input_positions(&seen).into_iter().map(|i| seen[i].clone()).collect();
-    if inputs.is_empty() {
-        return Err("run needs a source file, for example: mywc run main.c".into());
-    }
-    if let Some(missing) = inputs.iter().find(|i| !Path::new(i).is_file()) {
-        return Err(format!(
-            "there is no file {}. Arguments for the program go after --, for example: \
-             mywc run main.c -- one two",
-            missing.to_string_lossy()
-        ));
+/// A program that is built from single files into the cache.
+pub struct Job {
+    toolchain: Toolchain,
+    program: Program,
+    command: Language,
+    request: Request,
+    /// The arguments for gcc, with every @file replaced by its contents.
+    seen: Vec<OsString>,
+    inputs: Vec<OsString>,
+}
+
+impl Job {
+    /// `verb`: "run" or "watch".
+    pub fn new(verb: &str, command: Language, args: Vec<OsString>) -> Result<Job> {
+        let mut request = Request::parse(verb, args)?;
+        request.build = expand_wildcards(request.build)?;
+        let seen = args::expand_files(&request.build);
+        refuse(verb, &seen)?;
+        let inputs: Vec<OsString> =
+            args::input_positions(&seen).into_iter().map(|i| seen[i].clone()).collect();
+        if inputs.is_empty() {
+            return Err(format!(
+                "{verb} needs a source file, for example: mywc {verb} main.c\nIn a folder with a \
+                 CMakeLists.txt, it takes the project there"
+            ));
+        }
+        if let Some(missing) = inputs.iter().find(|i| !Path::new(i).is_file()) {
+            return Err(format!(
+                "there is no file {}. Arguments for the program go after --, for example: \
+                 mywc {verb} main.c -- one two",
+                missing.to_string_lossy()
+            ));
+        }
+        let toolchain = Toolchain::find()?;
+        let program = program_for(&cache::root()?, &inputs)?;
+        Ok(Job { toolchain, program, command, request, seen, inputs })
     }
 
-    let toolchain = Toolchain::find()?;
-    let root = cache::root()?;
+    pub fn exe(&self) -> &Path {
+        &self.program.exe
+    }
+
+    /// The arguments for the program itself.
+    pub fn arguments(&self) -> &[OsString] {
+        &self.request.program
+    }
+
+    /// The files whose changes matter: everything that the last build has read. Without a
+    /// record of that, at least the files of the command line.
+    pub fn files(&self) -> Vec<PathBuf> {
+        let mut files = self.program.files();
+        files.extend(self.inputs.iter().map(PathBuf::from));
+        files
+    }
+}
+
+/// Before the first program that is built and started on a PC with Smart App Control on.
+pub fn explain_smart_app_control() -> Result<()> {
     if win::smart_app_control() == win::SmartAppControl::On
-        && cache::first_time(root.parent().unwrap_or(&root), SAC_EXPLAINED)
+        && cache::first_time(&cache::home()?, SAC_EXPLAINED)
     {
         eprintln!("mywc: {}\n", explain::SMART_APP_CONTROL_IS_ON);
     }
-    let program = program_for(&root, &inputs)?;
-    let built = build(&toolchain, &program, command, &request, &seen, &inputs)?;
+    Ok(())
+}
+
+/// After a new program has run: Windows Firewall may have asked about it. `folder` remembers
+/// that this was explained.
+pub fn explain_firewall(exe: &Path, folder: &Path) {
+    if !folder.join(FIREWALL_EXPLAINED).exists()
+        && receives_connections(exe)
+        && cache::first_time(folder, FIREWALL_EXPLAINED)
+    {
+        eprintln!("mywc: {}", explain::FIREWALL);
+    }
+}
+
+pub fn run(command: Language, args: Vec<OsString>) -> Result<i32> {
+    if project::is_meant(&args) {
+        return project::run(args);
+    }
+    let job = Job::new("run", command, args)?;
+    explain_smart_app_control()?;
+    let built = job.build()?;
     if let Build::Failed(code) = built {
         return Ok(code);
     }
-    let code = start(&program.exe, &request)?;
-    if built == Build::New
-        && code != CANT_START
-        && receives_connections(&program.exe)
-        && cache::first_time(&program.dir, FIREWALL_EXPLAINED)
-    {
-        eprintln!("mywc: {}", explain::FIREWALL);
+    let code = start(job.exe(), job.arguments(), job.request.time)?;
+    if built == Build::New && code != CANT_START {
+        explain_firewall(job.exe(), &job.program.dir);
     }
     Ok(code)
 }
@@ -385,102 +448,111 @@ fn program_for(root: &Path, inputs: &[OsString]) -> Result<Program> {
 }
 
 #[derive(Debug, PartialEq, Eq, Clone, Copy)]
-enum Build {
+pub enum Build {
     Cached,
     New,
     /// With gcc's exit code.
     Failed(i32),
 }
 
-/// Builds the program unless the one in the cache is still right.
-fn build(
-    toolchain: &Toolchain,
-    program: &Program,
-    command: Language,
-    request: &Request,
-    seen: &[OsString],
-    inputs: &[OsString],
-) -> Result<Build> {
-    let language = args::language(command, seen);
-    let mut gcc: Vec<OsString> = request.profile.options().iter().map(OsString::from).collect();
-    gcc.extend(args::defaults(&request.own, seen, &toolchain.link));
-    if args::add_pipe(&request.own, seen) {
-        gcc.push("-pipe".into());
-    }
-    gcc.extend(request.build.iter().cloned());
+impl Job {
+    /// Builds the program unless the one in the cache is still right.
+    pub fn build(&self) -> Result<Build> {
+        let Job { toolchain, program, request, seen, .. } = self;
+        let language = args::language(self.command, seen);
+        let mut gcc: Vec<OsString> = request.profile.options().iter().map(OsString::from).collect();
+        gcc.extend(args::defaults(&request.own, seen, &toolchain.link));
+        if args::add_pipe(&request.own, seen) {
+            gcc.push("-pipe".into());
+        }
+        gcc.extend(request.build.iter().cloned());
 
-    let certificate = sign::chosen_for_run(request.own.sign);
-    let used = certificate.as_deref().unwrap_or("");
-    let key = build_key(toolchain, &toolchain.compiler(language), &gcc, seen, used);
-    if program.is_fresh(&key) {
-        program.touch();
-        return Ok(Build::Cached);
-    }
+        let certificate = sign::chosen_for_run(request.own.sign);
+        let used = certificate.as_deref().unwrap_or("");
+        let key = build_key(toolchain, &toolchain.compiler(language), &gcc, seen, used);
+        if program.is_fresh(&key) {
+            program.touch();
+            return Ok(Build::Cached);
+        }
 
-    let started = SystemTime::now();
-    program.forget();
-    let folder = program.build_folder()?;
-    let new = folder.join(program.exe.file_name().unwrap_or(OsStr::new("main.exe")));
-    // Every source gets its own dependency file in `folder`. With -o they would all write
-    // to the same one, so the exe's name goes to the linker instead.
-    gcc.push("-MD".into());
-    gcc.push("-dumpdir".into());
-    gcc.push(folder.join("").into());
-    for part in [OsStr::new("-o"), new.as_os_str()] {
-        gcc.push("-Xlinker".into());
-        gcc.push(part.into());
+        let started = SystemTime::now();
+        program.forget();
+        let folder = program.build_folder()?;
+        let new = folder.join(program.exe.file_name().unwrap_or(OsStr::new("main.exe")));
+        // Every source gets its own dependency file in `folder`. With -o they would all write
+        // to the same one, so the exe's name goes to the linker instead.
+        gcc.push("-MD".into());
+        gcc.push("-dumpdir".into());
+        gcc.push(folder.join("").into());
+        for part in [OsStr::new("-o"), new.as_os_str()] {
+            gcc.push("-Xlinker".into());
+            gcc.push(part.into());
+        }
+        let result = toolchain.compile(language, &gcc).and_then(|code| {
+            if code != 0 {
+                return Ok(Build::Failed(code));
+            }
+            let (mut files, absent) = files_named(seen);
+            let mut read = files_read(&folder, &self.inputs, &toolchain.root);
+            if let Some(Err(e)) = certificate.map(|c| sign::sign(&new, &c, None)) {
+                eprintln!("mywc: {}: {e}", explain::NOT_SIGNED);
+                read = None; // so that the next run tries again
+            }
+            program.replace_exe(&new)?;
+            toolchain.copy_runtime(&program.exe)?;
+            if let Some(read) = read {
+                files.extend(read);
+                files.sort();
+                files.dedup();
+                program.record(&key, &files, &absent, started);
+            }
+            Ok(Build::New)
+        });
+        let _ = std::fs::remove_dir_all(&folder);
+        if let Some(root) = program.dir.parent() {
+            cache::trim(root, &program.dir);
+        }
+        result
     }
-    let result = toolchain.compile(language, &gcc).and_then(|code| {
-        if code != 0 {
-            return Ok(Build::Failed(code));
+}
+
+/// Starts a program. Nothing if Smart App Control blocks it; the user knows why then.
+pub fn spawn(exe: &Path, args: &[OsString]) -> Result<Option<Child>> {
+    win::no_error_dialogs();
+    match Command::new(exe).args(args).spawn() {
+        Ok(child) => Ok(Some(child)),
+        Err(e) if e.raw_os_error() == Some(win::ERROR_BLOCKED) => {
+            // "watch" can get here after every change; once is enough for the long text.
+            static EXPLAINED: AtomicBool = AtomicBool::new(false);
+            let text = match (EXPLAINED.swap(true, Ordering::Relaxed), pe::is_signed(exe)) {
+                (true, _) => explain::BLOCKED_AGAIN,
+                (false, true) => explain::SIGNED_PROGRAM_BLOCKED,
+                (false, false) => explain::PROGRAM_BLOCKED,
+            };
+            eprintln!("mywc: {text}");
+            Ok(None)
         }
-        let (mut files, absent) = files_named(seen);
-        let mut read = files_read(&folder, inputs, &toolchain.root);
-        if let Some(Err(e)) = certificate.map(|c| sign::sign(&new, &c, None)) {
-            eprintln!("mywc: this program isn't signed, so Smart App Control may block it: {e}");
-            read = None; // so that the next run tries again
-        }
-        program.replace_exe(&new)?;
-        toolchain.copy_runtime(&program.exe)?;
-        if let Some(read) = read {
-            files.extend(read);
-            files.sort();
-            files.dedup();
-            program.record(&key, &files, &absent, started);
-        }
-        Ok(Build::New)
-    });
-    let _ = std::fs::remove_dir_all(&folder);
-    if let Some(root) = program.dir.parent() {
-        cache::trim(root, &program.dir);
+        Err(e) => Err(format!("can't start {}: {e}", exe.display())),
     }
-    result
+}
+
+/// Says why Windows ended a program, if it did.
+pub fn explain_end(code: i32) {
+    if let Some(reason) = explain::exit_code(code) {
+        eprintln!("mywc: the program ended with 0x{:08X}: {reason}", code as u32);
+    }
 }
 
 /// Runs the finished program and returns its exit code.
-fn start(exe: &Path, request: &Request) -> Result<i32> {
-    win::no_error_dialogs();
+pub fn start(exe: &Path, args: &[OsString], time: bool) -> Result<i32> {
     let clock = Instant::now();
-    let mut child = match Command::new(exe).args(&request.program).spawn() {
-        Ok(child) => child,
-        Err(e) if e.raw_os_error() == Some(win::ERROR_BLOCKED) => {
-            let signed = pe::is_signed(exe);
-            eprintln!(
-                "mywc: {}",
-                if signed { explain::SIGNED_PROGRAM_BLOCKED } else { explain::PROGRAM_BLOCKED }
-            );
-            return Ok(CANT_START);
-        }
-        Err(e) => return Err(format!("can't start {}: {e}", exe.display())),
-    };
+    let Some(mut child) = spawn(exe, args)? else { return Ok(CANT_START) };
     win::end_with_us(&child);
     let status = child.wait().map_err(|e| format!("lost the running program: {e}"))?;
     let elapsed = clock.elapsed();
     let code = status.code().unwrap_or(1);
-    if let Some(reason) = explain::exit_code(code) {
-        eprintln!("mywc: the program ended with 0x{:08X}: {reason}", code as u32);
-    }
-    if request.time {
+    explain_end(code);
+    if time {
         let (cpu, memory) = win::usage(&child).unwrap_or_default();
         eprintln!(
             "mywc: {:.3} s, CPU time {:.3} s, peak memory {:.1} MB",
@@ -502,21 +574,24 @@ mod tests {
 
     #[test]
     fn splits_the_command_line() {
-        let r = Request::parse(os(&["--fast", "a.c", "--time", "-lm", "--", "--debug", "--", "x"]));
+        let r = Request::parse(
+            "run",
+            os(&["--fast", "a.c", "--time", "-lm", "--", "--debug", "--", "x"]),
+        );
         let r = r.unwrap();
         assert_eq!((r.profile, r.time), (Profile::Fast, true));
         assert_eq!(r.build, os(&["a.c", "-lm"]));
         assert_eq!(r.program, os(&["--debug", "--", "x"]));
-        let r = Request::parse(os(&["a.c", "--mywc-no-pipe"])).unwrap();
+        let r = Request::parse("run", os(&["a.c", "--mywc-no-pipe"])).unwrap();
         assert!(!r.own.pipe && r.program.is_empty() && r.profile == Profile::Default);
     }
 
     #[test]
     fn refuses_options_that_build_no_program() {
         for bad in ["-o", "-omain", "-c", "-E", "-shared", "-MMD", "-MF"] {
-            assert!(refuse(&os(&["a.c", bad])).is_err(), "{bad}");
+            assert!(refuse("run", &os(&["a.c", bad])).is_err(), "{bad}");
         }
-        assert!(refuse(&os(&["a.c", "-O2", "-lm", "-std=c23", "-mwindows"])).is_ok());
+        assert!(refuse("run", &os(&["a.c", "-O2", "-lm", "-std=c23", "-mwindows"])).is_ok());
     }
 
     #[test]

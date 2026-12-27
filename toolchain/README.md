@@ -144,8 +144,9 @@ include would be missing:
    powershell -ExecutionPolicy RemoteSigned -File tests\test-release.ps1 -Zip My_W_Compilers-0.2.1-x64.zip -Setup My_W_Compilers-0.2.1-x64-setup.exe -Out C:\t
    ```
 
-This runs the tests of the installer, the toolchain tests with `-CleanPC` and the `mywc` tests,
-and writes the outcome to `C:\t\result.txt`. The installer is installed and uninstalled there
+This runs the tests of the installer, the toolchain tests with `-CleanPC`, the `mywc` tests and
+the tests of projects, and writes the outcome to `C:\t\result.txt`. The last ones need the
+internet, because `mywc` downloads CMake and Ninja there. The installer is installed and uninstalled there
 without its pages, so start it once by hand afterwards and look at them. `-CleanPC` makes the
 run fail if the PC isn't clean: other compilers, MSYS2, Cygwin, a WSL distribution, Python,
 Git or the Visual C++ runtime.

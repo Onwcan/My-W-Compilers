@@ -3,8 +3,9 @@
   Tests "mywc init vscode" with the real VS Code and Microsoft's C/C++ extension.
 
 .DESCRIPTION
-  Downloads both into the Work folder, sets up a project with mywc, and lets VS Code build,
-  run and debug it (vscode\test.js). Opens a VS Code window, so it is made for CI. Another
+  Downloads both into the Work folder, and CMake and Ninja with mywc. Sets up a folder with
+  single files and a project from "mywc new", and lets VS Code build, run and debug them
+  (vscode\test.js). Opens a VS Code window, so it is made for CI. Another
   VS Code on the PC keeps its settings. Works in Windows PowerShell 5.1 and PowerShell 7.
   Exits with 1 if a test fails.
 
@@ -37,7 +38,7 @@ $code = "$Work\VS Code"
 $data = "$Work\data"
 $extensions = "$Work\extensions"
 $project = "$Work\my project"
-$results = "$Work\results.json"
+$cmake = "$Work\hello"
 
 # Only mywc and Windows on PATH: VS Code must not find another GCC or gdb.
 $env:PATH = "$Commands;$env:SystemRoot\System32;$env:SystemRoot;$env:SystemRoot\System32\WindowsPowerShell\v1.0"
@@ -63,27 +64,41 @@ Copy-Item "$PSScriptRoot\vscode\project" $project -Recurse
 Push-Location $project
 try { & "$Commands\mywc.exe" init vscode } finally { Pop-Location }
 if ($LASTEXITCODE -ne 0) { throw "mywc init vscode ended with $LASTEXITCODE" }
+$env:LOCALAPPDATA = (New-Item -ItemType Directory "$Work\app data").FullName
+& "$Commands\mywc.exe" tools install
+if ($LASTEXITCODE -ne 0) { throw "mywc tools install ended with $LASTEXITCODE" }
+Push-Location $Work
+try { & "$Commands\mywcpp.exe" new hello --vscode } finally { Pop-Location }
+if ($LASTEXITCODE -ne 0) { throw "mywcpp new ended with $LASTEXITCODE" }
 
-$start = New-Object Diagnostics.ProcessStartInfo "$code\Code.exe"
-$start.UseShellExecute = $false
-$start.EnvironmentVariables['MYWC_RESULTS'] = $results
-$start.EnvironmentVariables['MYWC_TOOLCHAIN'] = $Toolchain
-$start.Arguments = (@($project, "--extensionDevelopmentPath=$PSScriptRoot\vscode", "--extensionTestsPath=$PSScriptRoot\vscode\test.js",
-        "--user-data-dir=$data", "--extensions-dir=$extensions") | ForEach-Object { "`"$_`"" }) -join ' '
-$start.Arguments += ' --disable-gpu --disable-workspace-trust --skip-welcome --skip-release-notes'
-$p = [Diagnostics.Process]::Start($start)
-$inTime = $p.WaitForExit(12 * 60 * 1000)
-if (-not $inTime) {
-    Get-Process Code -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq "$code\Code.exe" } | Stop-Process -Force
+# Runs test.js in VS Code with this folder and returns the results.
+function Invoke-VSCode([string] $Folder, [string] $Kind) {
+    $results = "$Work\results$Kind.json"
+    $start = New-Object Diagnostics.ProcessStartInfo "$code\Code.exe"
+    $start.UseShellExecute = $false
+    $start.EnvironmentVariables['MYWC_RESULTS'] = $results
+    $start.EnvironmentVariables['MYWC_TOOLCHAIN'] = $Toolchain
+    $start.EnvironmentVariables['MYWC_PROJECT'] = $Kind
+    $start.Arguments = (@($Folder, "--extensionDevelopmentPath=$PSScriptRoot\vscode", "--extensionTestsPath=$PSScriptRoot\vscode\test.js",
+            "--user-data-dir=$data", "--extensions-dir=$extensions") | ForEach-Object { "`"$_`"" }) -join ' '
+    $start.Arguments += ' --disable-gpu --disable-workspace-trust --skip-welcome --skip-release-notes'
+    $p = [Diagnostics.Process]::Start($start)
+    $inTime = $p.WaitForExit(12 * 60 * 1000)
+    if (-not $inTime) {
+        Get-Process Code -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq "$code\Code.exe" } | Stop-Process -Force
+    }
+
+    $all = @()
+    if (Test-Path $results) { $all = @([IO.File]::ReadAllText($results) | ConvertFrom-Json | ForEach-Object { $_ }) }
+    $finished = $inTime -and $all.Count -and $all[-1].name -eq 'the end'
+    $all = @($all | Where-Object { $_.name -ne 'the end' })
+    $all += [pscustomobject]@{ name = "VS Code ran all tests: $(Split-Path $Folder -Leaf)"; pass = [bool] $finished; ms = 0; detail = "in time: $inTime" }
+    return $all
 }
 
-$all = @()
-if (Test-Path $results) { $all = @([IO.File]::ReadAllText($results) | ConvertFrom-Json | ForEach-Object { $_ }) }
-$finished = $inTime -and $all.Count -and $all[-1].name -eq 'the end'
-$all = @($all | Where-Object { $_.name -ne 'the end' })
-$all += [pscustomobject]@{ name = 'VS Code ran all tests'; pass = [bool] $finished; ms = 0; detail = "in time: $inTime" }
+$all = @(Invoke-VSCode $project '') + @(Invoke-VSCode $cmake '1')
 # Debugging is over, so nothing of it may still run.
-$left = @(Get-Process gdb, mywc, debug, forever -ErrorAction SilentlyContinue | Where-Object { $_.Path -and ($_.Path.StartsWith($project, 'OrdinalIgnoreCase') -or $_.Path.StartsWith($Toolchain, 'OrdinalIgnoreCase')) })
+$left = @(Get-Process gdb, mywc, debug, forever, hello, cmake, ninja -ErrorAction SilentlyContinue | Where-Object { $_.Path -and ($_.Path.StartsWith($Work, 'OrdinalIgnoreCase') -or $_.Path.StartsWith($Toolchain, 'OrdinalIgnoreCase')) })
 $all += [pscustomobject]@{ name = 'no program is left running'; pass = $left.Count -eq 0; ms = 0; detail = "$($left | ForEach-Object { $_.Name })" }
 
 $failed = 0
