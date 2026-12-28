@@ -178,13 +178,18 @@ Add-Result 'version info' ($version -and $info[0] -eq "My_W_Compilers mywc $vers
 Test-Run 'help' (Invoke-Proc $mywc @('help')) 0 @('mywc run main.c')
 Test-Run 'gcc options pass through' (Invoke-Proc $mywc @('-dumpmachine')) 0 @('x86_64-w64-mingw32')
 
-# The same start as a double click, but with a hidden window.
+# The same start as a double click, but with a hidden window. For a program that was
+# downloaded, Windows would ask first and wait for an answer. So test-release.ps1's mark of
+# a download comes off mywc.exe until both have started.
+$mark = if (-not $PackageFamily) { Get-Content -LiteralPath $mywc -Stream Zone.Identifier -ErrorAction SilentlyContinue }
+if ($mark) { Unblock-File -LiteralPath $mywc }
 $psi = New-Object System.Diagnostics.ProcessStartInfo $mywc
 $psi.UseShellExecute = $true
 $psi.WindowStyle = 'Hidden'
 $p = [Diagnostics.Process]::Start($psi)
 $psi.Arguments = 'doctor' # as the installer's last page starts it; checked much later
 $doctor = [Diagnostics.Process]::Start($psi)
+if ($mark) { Set-Content -LiteralPath $mywc -Stream Zone.Identifier -Value $mark }
 $waits = -not $p.WaitForExit(3000)
 if ($waits) { $p.Kill() }
 $r = Invoke-Proc $mywc

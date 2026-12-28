@@ -17,6 +17,14 @@ PREFIX=/opt/mywc
 PKGVERSION=${PKGVERSION:-"My_W_Compilers"}
 BUGURL="https://github.com/Onwcan/My-W-Compilers/issues"
 
+# The build time inside every program, always the same: 2026-12-27 20:07:04 UTC. With the
+# real time, every build would make new files even when nothing in them changed, and virus
+# scanners would have to judge each of them again. ld and strip put it into programs, GCC
+# into __DATE__ (gdb's Python has that), and the manuals show it. It is the time in the
+# windres.exe that Microsoft was asked to check, so new builds make that same file. Change
+# it only together with GCC's version, because that changes every program anyway.
+export SOURCE_DATE_EPOCH=1798402024
+
 # ---------------------------------------------------------------------------
 # Configure options shared by both builds
 # ---------------------------------------------------------------------------
@@ -610,6 +618,7 @@ write_info() {
     echo "My_W_Compilers toolchain"
     echo "build kind:     $kind"
     echo "built (UTC):    $(date -u +%Y-%m-%dT%H:%M:%SZ)"
+    echo "program time:   $(date -u -d "@$SOURCE_DATE_EPOCH" +%Y-%m-%dT%H:%M:%SZ) (always the same, see lib/common.sh)"
     echo "build machine:  $(uname -srm)"
     echo "build compiler: $hostcc"
     echo "git commit:     ${GITHUB_SHA:-unknown}"

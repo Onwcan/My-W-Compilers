@@ -169,6 +169,16 @@ function Get-ProgramKind([string] $File) {
     } finally { $r.Dispose() }
 }
 
+# The build time in a program's header, in seconds since 1970.
+function Get-BuildTime([string] $File) {
+    $r = New-Object IO.BinaryReader ([IO.File]::OpenRead($File))
+    try {
+        $r.BaseStream.Position = 0x3C
+        $r.BaseStream.Position = $r.ReadUInt32() + 8
+        return $r.ReadUInt32()
+    } finally { $r.Dispose() }
+}
+
 # The first two bytes of a file as text ('' for a shorter file).
 function Get-Magic([string] $File) {
     $f = [IO.File]::OpenRead($File)
@@ -263,6 +273,15 @@ $notNative += @($allFiles | Where-Object { $_.Extension -ne '.py' } | ForEach-Ob
     })
 Add-Result 'only native x64 Windows programs' ($notNative.Count -eq 0) $(
     if ($notNative.Count -eq 0) { "$($programs.Count) programs and DLLs, $($allFiles.Count) files checked" } else { Format-List $notNative })
+
+# Every program has the same build time, so it stays the same file until its code changes.
+$expected = [regex]::Match((Get-Content -Raw (Join-Path $Toolchain 'share\mywc\toolchain-info.txt')), '(?m)^program time:\s+(\S+)').Groups[1].Value
+$wrongTime = @($programs | ForEach-Object {
+        $time = ([DateTime] '1970-01-01').AddSeconds((Get-BuildTime $_.FullName)).ToString('s') + 'Z'
+        if ($time -ne $expected) { "$($_.Name): $time" }
+    })
+Add-Result 'every program has the fixed build time' ($expected -and $wrongTime.Count -eq 0) $(
+    if ($wrongTime.Count -eq 0) { "$expected in $($programs.Count) programs and DLLs" } else { "not '$expected': $(Format-List $wrongTime)" })
 
 # Every DLL that is needed is part of Windows 11 or in bin.
 $notFound = @{}

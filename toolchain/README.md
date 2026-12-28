@@ -30,7 +30,13 @@ them:
 | UCRT is the C runtime | `--with-default-msvcrt=ucrt` | the same two tests: they don't allow `msvcrt.dll` |
 | No other compiler's files are used | GCC's fixed `/mingw` folder is patched to our own prefix, and ld has no built-in folders | gcc and ld search only the toolchain |
 | No traces of the build machine | folder names are mapped away (`use_path_maps`), MSYS2 leaves `-D` options alone (`build-native.sh`), libtool's `.la` files are removed | no traces of the build machine; no libiconv or zstd from the build PC |
+| A program stays the same file until its code changes | a fixed build time in all of them (`SOURCE_DATE_EPOCH` in `lib/common.sh`) | every program has the fixed build time |
 | gdb brings its own Python | a static library inside `gdb.exe`, cut off from other Pythons by a patch | gdb Python works and uses only the toolchain |
+
+The fixed build time is there for virus scanners. They are strict with new, rare files, and
+a scanner once took a fresh `windres.exe` for malware. With the real build time, every
+build would make new files even when nothing in them changed. Two builds on different
+systems can still differ, mostly in the compilers themselves.
 
 `gcc.exe` and `g++.exe` themselves keep GCC's normal behavior and link the runtime
 DLLs (in `bin`) unless they get `-static`. `mywc` and `mywcpp` pass `-static` by
