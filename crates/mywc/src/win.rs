@@ -419,6 +419,12 @@ pub fn smart_app_control() -> SmartAppControl {
     }
 }
 
+/// Whether programs that are made for it can use paths with more than 259 characters.
+pub fn long_paths_are_on() -> bool {
+    let files = r"SYSTEM\CurrentControlSet\Control\FileSystem";
+    registry_number(files, "LongPathsEnabled") == Some(1)
+}
+
 /// Whether Microsoft Defender checks files as they are written. False if that isn't certain.
 pub fn defender_checks_files() -> bool {
     let defender = r"SOFTWARE\Microsoft\Windows Defender";

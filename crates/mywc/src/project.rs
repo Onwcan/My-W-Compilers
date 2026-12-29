@@ -17,7 +17,7 @@ use crate::args::{self, Own, Result};
 use crate::json::Json;
 use crate::toolchain::Toolchain;
 use crate::tools::{self, Tools};
-use crate::{explain, new, pe, run, sign, win};
+use crate::{explain, new, pe, place, run, sign, win};
 
 /// Everything that is built, below the project's folder. No other tool uses this name:
 /// Visual Studio, for example, puts its own files into out/build.
@@ -201,7 +201,11 @@ pub struct Target {
 impl Target {
     /// `tests`: the text of the files that name the tests.
     fn is_test(&self, tests: &str) -> bool {
-        tests.contains(&format!("\"{}\"", self.file.to_string_lossy().replace('\\', "/")))
+        let file = self.file.to_string_lossy().replace('\\', "/");
+        // A path with a $ is [[path]] or, in older versions of CMake, "path" with \$ in it.
+        [format!("\"{file}\""), format!("[{file}]"), format!("\"{}\"", file.replace('$', "\\$"))]
+            .iter()
+            .any(|written| tests.contains(written))
     }
 }
 
@@ -226,6 +230,9 @@ impl Project {
                  one: mywc new hello. For single files: mywc run main.c, or mywc main.c -o main",
                 request.verb.name()
             ));
+        }
+        if let Some(reason) = place::cant_build_in(&source) {
+            return Err(reason);
         }
         let toolchain = Toolchain::find()?;
         let tools = tools::get()?;
@@ -426,6 +433,9 @@ impl Project {
         if code != 0 {
             self.toolchain.explain_failure();
             eprintln!("mywc: {}", explain::SET_UP_FAILED);
+            if let Some(reason) = place::deep_project(&self.source) {
+                eprintln!("mywc: {reason}");
+            }
             return Ok(Some(code));
         }
         fs::write(&stamp, wanted + STAMP_DONE).map_err(failed)?;
@@ -1055,6 +1065,23 @@ mod tests {
                     c.obj: #deps 1, deps mtime 82 (VALID)\n    c.h\n\n";
         assert_eq!(headers(deps, &["a.obj".into()]), ["C:/x y/a.c", "b.h"]);
         assert!(headers(deps, &["x".into()]).is_empty());
+    }
+
+    #[test]
+    fn recognizes_tests() {
+        let target = |file: &str| Target {
+            name: "x".into(),
+            kind: Kind::Program,
+            file: file.into(),
+            place: ".".into(),
+            cpp: false,
+        };
+        let is_test = |file: &str, tests: &str| target(file).is_test(tests);
+        assert!(is_test("C:/a b/t.exe", "add_test(\"t\" \"C:/a b/t.exe\" \"x\")"));
+        assert!(is_test("C:/$a/t.exe", "add_test(\"t\" [[C:/$a/t.exe]])"));
+        assert!(is_test("C:/$a/t.exe", "add_test(\"t\" [=[C:/$a/t.exe]=])"));
+        assert!(is_test("C:/$a/t.exe", "add_test(t \"C:/\\$a/t.exe\")"));
+        assert!(!is_test("C:/a/t.exe", "add_test(\"t\" \"C:/a/t.exe.txt\" \"-xC:/a/t.exe\")"));
     }
 
     #[test]

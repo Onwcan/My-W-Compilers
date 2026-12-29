@@ -119,6 +119,11 @@ jobs:
       - name: Test projects
         run: ./tests/test-projects.ps1 -Install "$env:RUNNER_TEMP\my programs\My_W_Compilers" -Work "$env:RUNNER_TEMP\projects"
 
+      # Odd names, long paths, read-only, a network path, a full disk. Changes settings of this
+      # runner and puts them back.
+      - name: Test unusual folders
+        run: ./tests/test-folders.ps1 -Install "$env:RUNNER_TEMP\my programs\My_W_Compilers" -Work "$env:RUNNER_TEMP\folders" -ChangeWindows
+
       # What works of C11 to C++26, and what mywc adds to gcc's command line.
       - name: Test the language standards
         run: ./tests/test-compat.ps1 -Install "$env:RUNNER_TEMP\my programs\My_W_Compilers" -Work "$env:RUNNER_TEMP\compat"

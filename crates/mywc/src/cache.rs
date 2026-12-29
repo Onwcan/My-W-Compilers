@@ -136,8 +136,11 @@ impl Program {
     /// is recorded and the next run builds again.
     pub fn record(&self, key: &str, files: &[PathBuf], absent: &[PathBuf], started: SystemTime) {
         if let Some(text) = self.describe(key, files, absent, started) {
-            // Without a record the next run just builds again.
-            let _ = fs::write(self.dir.join(RECORD), text);
+            // Without a record the next run just builds again. On a full disk, the first part
+            // of one can stay, and that would look like a complete record with fewer files.
+            if fs::write(self.dir.join(RECORD), text).is_err() {
+                self.forget();
+            }
         }
     }
 

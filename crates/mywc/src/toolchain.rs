@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 use crate::args::{Language, LinkFiles, Result};
-use crate::{explain, pe, win};
+use crate::{explain, pe, place, win};
 
 const TARGET: &str = "x86_64-w64-mingw32";
 
@@ -101,15 +101,24 @@ impl Toolchain {
         };
         if code != 0 {
             self.explain_failure();
+            if let Some(reason) = place::too_long(args) {
+                eprintln!("mywc: {reason}");
+            }
         }
-        Ok(code)
+        // A negative number would mean that the user's program crashed, but this was gcc.
+        Ok(if code < 0 { 1 } else { code })
     }
 
-    /// After a failed build: says so if a part of the toolchain is missing or if Smart App
-    /// Control blocks one. GCC itself reports only a failed CreateProcess.
+    /// After a failed build: says so if a part of the toolchain is missing, if nobody can write
+    /// temporary files, if the toolchain is in a very deep folder, or if Smart App Control blocks
+    /// a part. GCC itself reports only what follows from that.
     pub fn explain_failure(&self) {
         if self.programs().iter().any(|program| !program.is_file()) {
             eprintln!("mywc: {}", explain::TOOL_LOST);
+        } else if let Some(reason) =
+            place::temp_problem().or_else(|| place::deep_install(&self.root))
+        {
+            eprintln!("mywc: {reason}");
         } else if win::smart_app_control() == win::SmartAppControl::On
             && !self.broken_programs().blocked.is_empty()
         {

@@ -148,6 +148,9 @@ with `mywc`, as long as they can be built with GCC:
 - `--config` takes `debug`, `release` or a configure preset of the project, `--target` one of
   several programs, and `-DNAME=VALUE` a setting for CMake. `mywc help` has the rest.
 - `mywc watch` works for projects too.
+- In a network folder such as `\\server\share`, a project needs a drive letter, because CMake and
+  Ninja can't build without one. `mywc` shows the command for it. Single files work there as
+  they are.
 
 CMake and Ninja aren't part of the download. The first project asks before it gets the official
 versions from GitHub (54 MB) and checks them against fixed checksums. `mywc tools install` does
@@ -309,11 +312,14 @@ cargo build --release
 ./tests/run-tests.ps1 -Install C:\t\out\My_W_Compilers -Work C:\t\work
 ./tests/test-projects.ps1 -Install C:\t\out\My_W_Compilers -Work C:\t\projects
 ./tests/test-compat.ps1 -Install C:\t\out\My_W_Compilers -Work C:\t\compat
+./tests/test-folders.ps1 -Install C:\t\out\My_W_Compilers -Work C:\t\folders
 ./packaging/setup/make-setup.ps1 -Folder C:\t\out\My_W_Compilers -Out C:\t\setup
 ```
 
-`test-projects.ps1` downloads CMake and Ninja into its work folder. The last line makes the
-installer. It downloads Inno Setup, checks it, and unpacks it into the output folder.
+`test-projects.ps1` and `test-folders.ps1` download CMake and Ninja into their work folders.
+`test-folders.ps1` tries odd names, long paths, read-only and network folders; in CI, with
+`-ChangeWindows`, a full disk too. The last line makes the installer. It downloads Inno Setup,
+checks it, and unpacks it into the output folder.
 
 ## Repository layout
 

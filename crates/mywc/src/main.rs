@@ -10,6 +10,7 @@ mod json;
 mod new;
 mod notices;
 mod pe;
+mod place;
 mod project;
 mod run;
 mod sha256;

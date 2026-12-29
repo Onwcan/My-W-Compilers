@@ -6,7 +6,7 @@ use std::process::Command;
 use crate::toolchain::Toolchain;
 use crate::update::REPOSITORY;
 use crate::win::{self, DevDrive, SmartAppControl};
-use crate::{cache, certificates, run, sign, tools, update};
+use crate::{cache, certificates, place, run, sign, tools, update};
 
 /// Prints the results and counts the problems.
 struct Report {
@@ -78,6 +78,10 @@ pub fn doctor() -> i32 {
     check_path(&mut report, toolchain.as_ref());
     check_variables(&mut report);
     check_console(&report);
+    let deep = toolchain.as_ref().and_then(|t| place::deep_install(&t.root));
+    for reason in [place::temp_problem(), deep].into_iter().flatten() {
+        report.problem(&reason.replace('\n', "\n     "));
+    }
     check_drive(&report);
     explain_firewall(&report);
     if let Ok(root) = cache::root() {
