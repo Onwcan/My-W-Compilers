@@ -91,6 +91,9 @@ impl Toolchain {
 
     /// Runs the compiler on the user's console and returns its exit code.
     pub fn compile(&self, language: Language, args: &[OsString]) -> Result<i32> {
+        if let Some(reason) = place::endless_temp() {
+            return Err(reason);
+        }
         let compiler = self.compiler(language);
         let console = win::Utf8Console::new();
         let status = Command::new(&compiler).args(args).status();

@@ -21,14 +21,43 @@ const CMAKE_NEEDS: usize = 110;
 /// toolchain/bin/../lib/gcc/x86_64-w64-mingw32/16.2.0/../../../../include/...
 const HEADERS_NEED: usize = 130;
 
+/// The longest path that Windows itself can handle for the folder for temporary files.
+const LONGEST_TEMP: usize = 260;
+
 /// The length of a path as Windows counts it.
 fn length(path: &Path) -> usize {
     path.to_string_lossy().encode_utf16().count()
 }
 
+/// Before gcc starts: whether it would hang because of the folder for temporary files.
+///
+/// With long paths on, Windows' own GetTempPath never returns if TMP is longer than
+/// LONGEST_TEMP (seen in Windows 11 builds 26100 and 26300). With long paths off, it takes
+/// another folder. GCC calls it, and so does std::env::temp_dir, so this must come first.
+pub fn endless_temp() -> Option<String> {
+    let value = |name| std::env::var_os(name).filter(|folder| !folder.is_empty());
+    let (name, folder) = ["TMP", "TEMP"].into_iter().find_map(|n| Some((n, value(n)?)))?;
+    is_endless(name, Path::new(&folder))
+}
+
+fn is_endless(name: &str, folder: &Path) -> Option<String> {
+    let text = folder.to_string_lossy();
+    let length = length(Path::new(text.trim_end_matches(['\\', '/'])));
+    (length > LONGEST_TEMP && win::long_paths_are_on()).then(|| {
+        format!(
+            "the path of the folder for temporary files has {length} characters:\n  {text}\n\
+             Windows can't handle more than {LONGEST_TEMP} there, and GCC would wait forever. The \
+             variable {name} names this folder. Give {name} a shorter one."
+        )
+    })
+}
+
 /// Why programs can't write temporary files, if they can't. GCC then ends like a program that
 /// crashed.
 pub fn temp_problem() -> Option<String> {
+    if let Some(reason) = endless_temp() {
+        return Some(reason);
+    }
     let folder = std::env::temp_dir();
     let probe = folder.join(format!("mywc-{}.tmp", std::process::id()));
     let error = match File::create(&probe) {
@@ -167,6 +196,8 @@ mod tests {
         assert!(deep_project(&folder(149)).is_none() && deep_project(&folder(150)).is_some());
         let install = |n: usize| deep_install(&folder(n).join("toolchain"));
         assert!(install(129).is_none() && install(130).is_some() != win::long_paths_are_on());
+        let endless = |n: usize| is_endless("TMP", &folder(n).join(""));
+        assert!(endless(260).is_none() && endless(261).is_some() == win::long_paths_are_on());
     }
 
     #[test]

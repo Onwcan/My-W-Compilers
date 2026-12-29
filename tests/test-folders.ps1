@@ -67,7 +67,8 @@ function ConvertTo-Arg([string] $a) {
     return '"' + (($a -replace '(\\*)"', '$1$1\"') -replace '(\\+)$', '$1$1') + '"'
 }
 
-# Runs a program in a folder, with some variables changed. Ends it after two minutes.
+# Runs a program in a folder, with some variables changed. Ends it after $limit seconds.
+$limit = 120
 function Invoke-Program([string] $Exe, [string] $Folder, [string] $Arguments, [hashtable] $Variables = @{}) {
     $psi = New-Object System.Diagnostics.ProcessStartInfo $Exe, $Arguments
     $psi.WorkingDirectory = $Folder
@@ -84,7 +85,7 @@ function Invoke-Program([string] $Exe, [string] $Folder, [string] $Arguments, [h
     $out = $p.StandardOutput.ReadToEndAsync()
     $err = $p.StandardError.ReadToEndAsync()
     $late = ''
-    if (-not $p.WaitForExit(120000)) {
+    if (-not $p.WaitForExit($limit * 1000)) {
         $late = ', ENDED BY THE TEST'
         & "$env:SystemRoot\System32\taskkill.exe" /f /t /pid $p.Id | Out-Null
     }
@@ -254,6 +255,9 @@ function Test-TooLong {
     $folder = New-Deep "$Work\long" 215
     $r = Invoke-Mywc $folder @('new', 'app')
     Test-Result 'project in a folder with 215 characters' (Invoke-Mywc "$folder\app" @('build')) 1 @('the path of this project has 219 characters')
+    # Windows uses another folder then.
+    $folder = New-Deep "$Work\long" 300
+    Test-Result 'temporary files in 300 characters' (Invoke-Mywc $Work @('lines.c', '-o', 'lines') @{ TMP = $folder; TEMP = $folder }) 0
     Use-DeepInstall 170 {
         param($deep)
         Test-Result 'mywc in a folder with 170 characters' (Invoke-Mywc $Work @('deep.cpp', '-o', 'deep') @{} 'mywcpp' $deep) 1 @('has 170 characters', 'Move it to a shorter folder')
@@ -261,14 +265,27 @@ function Test-TooLong {
     }
 }
 
-# With long paths on, mywc promises nothing yet. This only shows what works.
+# With long paths on, Windows' own GetTempPath hangs if TMP has more than 260 characters.
+function Test-LongTemp {
+    $limit = 10 # also for the functions that this one calls
+    $folder = New-Deep "$Work\long temp" 261
+    $long = @{ TMP = $folder; TEMP = $folder }
+    $has = @('temporary files has 261 characters', 'The variable TMP')
+    Test-Result 'long paths on, temporary files in 261 characters: build' (Invoke-Mywc $Work @('lines.c', '-o', 'lines') $long) 1 $has
+    Test-Result 'long paths on, temporary files in 261 characters: project' (Invoke-Mywc "$Work\names\-dash\app" @('build') $long) 1 $has
+    Test-Result 'long paths on, temporary files in 261 characters: doctor' (Invoke-Mywc $Work @('doctor') $long) 1 $has
+}
+
+# With long paths on, mywc promises nothing else yet. This only shows what works.
 function Show-LongPaths {
+    $limit = 10
     function Show([string] $Name, $r) { Write-Host "[INFO] long paths on, $($Name): $(($r.Show -replace '(.)\1{30,}', '$1...$1' -replace '\s+', ' '))" }
     $folder = New-Deep "$Work\long on" 300
     New-Source $folder
     Show 'source in 300' (Invoke-Mywc $Work @('run', "$folder\main.c"))
     Show 'exe in 300' (Invoke-Mywc $Work @('lines.c', '-o', "$folder\lines"))
-    Show 'temporary files in 300' (Invoke-Mywc $Work @('lines.c', '-o', 'lines2') @{ TMP = $folder; TEMP = $folder })
+    $most = New-Deep "$Work\long temp" 260
+    Show 'temporary files in 260' (Invoke-Mywc $Work @('lines.c', '-o', 'lines2') @{ TMP = $most; TEMP = $most })
     Show 'cache in 300' (Invoke-Mywc $Work @('run', 'lines.c') @{ LOCALAPPDATA = $folder })
     $folder = New-Deep "$Work\long on" 215
     $r = Invoke-Mywc $folder @('new', 'app')
@@ -282,13 +299,14 @@ if ($ChangeWindows) {
         Test-ShortEnough
         Test-TooLong
         Set-ItemProperty $longPaths LongPathsEnabled 1
+        Test-LongTemp
         Show-LongPaths
     } finally {
         Set-ItemProperty $longPaths LongPathsEnabled $longBefore
     }
 } else {
     Test-ShortEnough
-    if (-not $longBefore) { Test-TooLong }
+    if ($longBefore) { Test-LongTemp } else { Test-TooLong }
 }
 
 # --- A network path -------------------------------------------------------------
@@ -356,7 +374,7 @@ if ($ChangeWindows) {
         $r = Invoke-Mywc $Work @('run', 'lines.c') $there
         Add-Result 'full disk: run' ($r.Exit -eq 1 -and "$($r.Out)$($r.Err)".Trim()) $r.Show
         Set-Free 5MB
-        Test-Result 'full disk: tools install' (Invoke-Mywc $Work @('tools', 'install') $there) 1 @('nothing was changed')
+        Test-Result 'full disk: tools install' (Invoke-Mywc $Work @('tools', 'install') $there) 1 @('nothing was changed', 'Is the disk full?')
         $left = @(Get-ChildItem "$disk\app data\My_W_Compilers\tools" -Force -ErrorAction SilentlyContinue)
         Add-Result 'full disk: nothing is left of the download' ($left.Count -eq 0) "$left"
         Set-Free -1

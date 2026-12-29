@@ -120,6 +120,10 @@ fn check_toolchain(report: &mut Report) -> Option<Toolchain> {
             return None;
         }
     };
+    // Some of the programs would hang now, even with --version. The caller says why.
+    if place::endless_temp().is_some() {
+        return Some(toolchain);
+    }
     let broken = toolchain.broken_programs();
     let version = Command::new(toolchain.bin().join("gcc.exe")).arg("-dumpfullversion").output();
     match version {

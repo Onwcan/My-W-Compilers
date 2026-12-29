@@ -231,7 +231,7 @@ impl Project {
                 request.verb.name()
             ));
         }
-        if let Some(reason) = place::cant_build_in(&source) {
+        if let Some(reason) = place::cant_build_in(&source).or_else(place::endless_temp) {
             return Err(reason);
         }
         let toolchain = Toolchain::find()?;

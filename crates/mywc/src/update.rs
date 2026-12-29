@@ -214,6 +214,9 @@ pub fn update(args: &[OsString]) -> Result<i32> {
     }
 }
 
+/// curl's exit code when it can't write what it downloads.
+const CURL_CANT_WRITE: i32 = 23;
+
 /// Runs curl in the terminal. It prints its own errors. `page`: where a browser finds the file.
 fn download((program, args): (PathBuf, Vec<OsString>), what: &str, page: &str) -> Result<()> {
     let status = Command::new(&program)
@@ -222,6 +225,13 @@ fn download((program, args): (PathBuf, Vec<OsString>), what: &str, page: &str) -
         .map_err(|e| format!("can't start {}: {e}", program.display()))?;
     if status.success() {
         return Ok(());
+    }
+    if status.code() == Some(CURL_CANT_WRITE) {
+        return Err(format!(
+            "can't save {what}, so nothing was changed. Is the disk full? mywc keeps downloads in \
+             {}",
+            cache::home()?.display()
+        ));
     }
     Err(format!(
         "can't download {what}, so nothing was changed. Is this PC online? After error 403, \
