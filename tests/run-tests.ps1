@@ -65,8 +65,9 @@ function Add-Result([string] $Name, [bool] $Pass, [string] $Detail) {
     Write-Host ("[{0}] {1}: {2}" -f $mark, $Name, $Detail)
 }
 
-# Gives a folder another name. Windows refuses that while any file below it is open, and a
-# virus scanner, for example, can open one for a moment. So this tries again for a while.
+# Gives a folder or a file another name. Windows refuses that while the file, or any file in
+# the folder, is open, and a virus scanner, for example, can open one for a moment. So this
+# tries again for a while.
 function Rename-Folder([string] $Path, [string] $NewName) {
     $clock = [Diagnostics.Stopwatch]::StartNew()
     while ($true) {
@@ -480,6 +481,17 @@ Add-Result 'doctor in its own window: the window stays open' $waits "waits: $wai
 $env:CPATH = 'C:\old compiler\include'
 Test-Run 'doctor finds a leftover variable' (Invoke-Proc $mywc @('doctor')) 1 @('CPATH', 'old compiler')
 Remove-Item Env:CPATH
+if (-not $PackageFamily) { # nobody can rename the files of a Store package
+    # As if a virus scanner had removed it: it happened to windres.exe once.
+    Rename-Folder (Join-Path $tools 'windres.exe') 'windres.away'
+    try {
+        Test-Run 'doctor finds a missing program' (Invoke-Proc $mywc @('doctor')) 1 @('windres.exe', 'virus scanner', '/releases', '/issues')
+        Set-Source 'fails.c' 'int main(void) { return nothing; }'
+        Test-Run 'a failed build mentions it' (Invoke-Proc $mywc @('fails.c')) 1 @() @('nothing', 'A part of My_W_Compilers is missing')
+    } finally { Rename-Folder (Join-Path $tools 'windres.away') 'windres.exe' }
+    $r = Invoke-Proc $mywc @('fails.c')
+    Add-Result 'a failed build with all programs' ($r.Exit -eq 1 -and -not $r.Err.Contains('missing')) (Format-Run $r)
+}
 Test-Run 'cache clean' (Invoke-Proc $mywc @('cache', 'clean')) 0 @('Freed')
 $left = @(Get-ChildItem $cache -ErrorAction SilentlyContinue)
 Add-Result 'the cache is empty' ((Test-Path $cache) -and $left.Count -eq 0) "$($left.Count) left"

@@ -13,6 +13,9 @@ use std::time::Duration;
 /// `ERROR_SYSTEM_INTEGRITY_POLICY_VIOLATION`: Smart App Control refused to start a file.
 pub const ERROR_BLOCKED: i32 = 4551;
 
+/// `ERROR_VIRUS_INFECTED` and `ERROR_VIRUS_DELETED`: a virus scanner refused to start a file.
+pub const ERRORS_OF_SCANNER: [i32; 2] = [225, 226];
+
 /// `ERROR_SHARING_VIOLATION`: another program uses a file, or the file is a program that runs.
 pub const ERROR_IN_USE: i32 = 32;
 

@@ -16,6 +16,15 @@ const GDB_CONSOLE: &str = include_str!("vscode/gdb_console.py");
 /// Exit code of a program that Smart App Control stopped because of one of its DLLs.
 const DLL_BLOCKED: i32 = 0xC0E9_0002_u32 as i32;
 
+/// Programs of the toolchain that don't start.
+#[derive(Default)]
+pub struct Broken {
+    /// Smart App Control blocks them.
+    pub blocked: Vec<PathBuf>,
+    /// They are gone, or a virus scanner stops them.
+    pub lost: Vec<PathBuf>,
+}
+
 pub struct Toolchain {
     /// `<install folder>\toolchain`
     pub root: PathBuf,
@@ -30,9 +39,18 @@ pub fn plain(path: PathBuf) -> PathBuf {
     }
 }
 
+/// Whether a program didn't start because it is gone, or because a virus scanner stopped it.
+fn is_lost(error: &std::io::Error) -> bool {
+    let scanner = error.raw_os_error().is_some_and(|code| win::ERRORS_OF_SCANNER.contains(&code));
+    scanner || error.kind() == std::io::ErrorKind::NotFound
+}
+
 fn cant_start(tool: &Path, error: &std::io::Error) -> String {
     match error.raw_os_error() {
         Some(win::ERROR_BLOCKED) => explain::TOOL_BLOCKED.into(),
+        _ if is_lost(error) => {
+            format!("can't start {}: {error}\n{}", tool.display(), explain::TOOL_LOST)
+        }
         _ => format!("can't start {}: {error}", tool.display()),
     }
 }
@@ -82,16 +100,18 @@ impl Toolchain {
             Err(e) => return Err(cant_start(&compiler, &e)),
         };
         if code != 0 {
-            self.explain_block();
+            self.explain_failure();
         }
         Ok(code)
     }
 
-    /// After a failed build: says so if Smart App Control blocks a part of the toolchain. GCC
-    /// itself reports only a failed CreateProcess.
-    pub fn explain_block(&self) {
-        if win::smart_app_control() == win::SmartAppControl::On
-            && !self.blocked_programs().is_empty()
+    /// After a failed build: says so if a part of the toolchain is missing or if Smart App
+    /// Control blocks one. GCC itself reports only a failed CreateProcess.
+    pub fn explain_failure(&self) {
+        if self.programs().iter().any(|program| !program.is_file()) {
+            eprintln!("mywc: {}", explain::TOOL_LOST);
+        } else if win::smart_app_control() == win::SmartAppControl::On
+            && !self.broken_programs().blocked.is_empty()
         {
             eprintln!("mywc: {}", explain::TOOL_BLOCKED);
         }
@@ -124,21 +144,27 @@ impl Toolchain {
         found
     }
 
-    /// The programs that Smart App Control doesn't let start right now.
-    pub fn blocked_programs(&self) -> Vec<PathBuf> {
-        let blocked = |program: &PathBuf| {
-            let status = Command::new(program)
+    /// Starts every program that takes part in a build, and returns those that don't start
+    /// right now.
+    pub fn broken_programs(&self) -> Broken {
+        let mut broken = Broken::default();
+        for program in self.programs() {
+            let status = Command::new(&program)
                 .arg("--version")
                 .stdin(Stdio::null())
                 .stdout(Stdio::null())
                 .stderr(Stdio::null())
                 .status();
             match status {
-                Ok(status) => status.code() == Some(DLL_BLOCKED),
-                Err(e) => e.raw_os_error() == Some(win::ERROR_BLOCKED),
+                Ok(status) if status.code() == Some(DLL_BLOCKED) => broken.blocked.push(program),
+                Err(e) if e.raw_os_error() == Some(win::ERROR_BLOCKED) => {
+                    broken.blocked.push(program)
+                }
+                Err(e) if is_lost(&e) => broken.lost.push(program),
+                _ => {}
             }
-        };
-        self.programs().into_iter().filter(blocked).collect()
+        }
+        broken
     }
 
     /// Copies GCC's runtime DLLs that `program` needs next to it, so that it also runs

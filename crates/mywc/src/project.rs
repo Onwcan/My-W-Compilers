@@ -424,7 +424,7 @@ impl Project {
         eprintln!("mywc: setting up {} with CMake", self.shown_folder());
         let code = self.show(cmake, !self.request.verbose)?;
         if code != 0 {
-            self.toolchain.explain_block();
+            self.toolchain.explain_failure();
             eprintln!("mywc: {}", explain::SET_UP_FAILED);
             return Ok(Some(code));
         }
@@ -455,7 +455,7 @@ impl Project {
             drop(console);
         }
         if !ok {
-            self.toolchain.explain_block();
+            self.toolchain.explain_failure();
             eprintln!("mywc: {}", explain::SET_UP_FAILED);
         }
         Ok((!ok).then_some(1))
@@ -624,7 +624,7 @@ impl Project {
         if code == 0 {
             return Ok(None);
         }
-        self.toolchain.explain_block();
+        self.toolchain.explain_failure();
         let left = self.steps_left(target)?.unwrap_or_default();
         let linking = !left.is_empty() && left.iter().all(|step| step.starts_with("Linking "));
         let in_use = |file: &Path| {

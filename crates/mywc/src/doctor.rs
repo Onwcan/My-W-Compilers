@@ -4,6 +4,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use crate::toolchain::Toolchain;
+use crate::update::REPOSITORY;
 use crate::win::{self, DevDrive, SmartAppControl};
 use crate::{cache, certificates, run, sign, tools, update};
 
@@ -115,13 +116,22 @@ fn check_toolchain(report: &mut Report) -> Option<Toolchain> {
             return None;
         }
     };
-    let blocked = toolchain.blocked_programs();
+    let broken = toolchain.broken_programs();
     let version = Command::new(toolchain.bin().join("gcc.exe")).arg("-dumpfullversion").output();
     match version {
-        _ if !blocked.is_empty() => report.problem(&format!(
+        _ if !broken.lost.is_empty() => report.problem(&format!(
+            "Parts of the toolchain are missing, or a virus scanner stops them:{}\n     \
+             Windows Security > Virus & threat protection > Protection history shows whether\n     \
+             Microsoft Defender removed them. To get them back, install My_W_Compilers again\n     \
+             from https://github.com/{REPOSITORY}/releases\n     \
+             If they disappear again, please report it:\n     \
+             https://github.com/{REPOSITORY}/issues",
+            list(&broken.lost)
+        )),
+        _ if !broken.blocked.is_empty() => report.problem(&format!(
             "Windows Smart App Control blocks parts of the toolchain:{}\n     This preview \
              isn't signed yet, so it works reliably only where Smart App Control is off.",
-            list(&blocked)
+            list(&broken.blocked)
         )),
         Ok(v) if v.status.success() => report.ok(&format!(
             "GCC {} works: {}",

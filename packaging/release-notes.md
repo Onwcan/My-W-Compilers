@@ -22,6 +22,7 @@ mywc test                  # builds, then runs the tests
 
 ### Fixed since 0.2.1
 
+- **`mywc doctor` notices missing programs**, for example when a virus scanner removed one, and says how to get them back. A failed build mentions it too.
 - **C23 and C++17:** `nullptr_t` and `unreachable()` from `<stddef.h>` and `std::timespec_get` from `<ctime>` were missing.
 - **Link-time optimization** with `-flto=auto` works when a folder has a space or an apostrophe in its name, as in `C:\Users\John Smith`, and `make` is on PATH.
 

@@ -13,7 +13,7 @@ use crate::args::Result;
 use crate::json::Json;
 use crate::{cache, sha256, win};
 
-const REPOSITORY: &str = "Onwcan/My-W-Compilers";
+pub const REPOSITORY: &str = "Onwcan/My-W-Compilers";
 const DAY: Duration = Duration::from_secs(24 * 3600);
 
 /// Empty. Its time says when mywc asked for the last time.

@@ -76,6 +76,10 @@ pub const TOOL_BLOCKED: &str = "\
 Windows Smart App Control blocked a part of My_W_Compilers. This preview isn't signed yet,
 so it works reliably only on PCs where Smart App Control is off. Run: mywc doctor";
 
+/// Shown when a part of My_W_Compilers is gone, or a virus scanner doesn't let it start.
+pub const TOOL_LOST: &str = "\
+A part of My_W_Compilers is missing. A virus scanner may have removed it. Run: mywc doctor";
+
 /// Before the reason why a program got no signature.
 pub const NOT_SIGNED: &str = "\
 this program isn't signed, so Smart App Control may block it";

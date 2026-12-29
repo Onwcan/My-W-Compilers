@@ -114,8 +114,8 @@ nothing while the code has errors. Ctrl+C ends it.
 program that you share (see [License](#license)).
 
 Options that exist only in My_W_Compilers start with `--mywc-`, so they never clash with
-gcc's. `mywc help` lists them. `mywc doctor` checks your setup (PATH, other GCCs, Smart App
-Control, Microsoft Defender and Dev Drive) and explains what it finds.
+gcc's. `mywc help` lists them. `mywc doctor` checks your setup (missing programs, PATH, other GCCs,
+Smart App Control, Microsoft Defender and Dev Drive) and explains what it finds.
 
 If you build a server, Windows Firewall asks about it when it starts for the first time.
 Cancel is fine when only your own PC connects to it. `mywc` never changes the firewall.
