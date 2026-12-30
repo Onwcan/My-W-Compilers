@@ -67,10 +67,13 @@ int main() {
     first.join();
     second.join();
     check("condition_variable", order.size() == 200 && order.substr(0, 4) == "0101");
+    // Windows can end a wait too early, by up to one tick of its clock (16 ms).
     auto start = std::chrono::steady_clock::now();
-    std::this_thread::sleep_for(std::chrono::milliseconds(30));
-    auto slept = std::chrono::steady_clock::now() - start;
-    check("sleep_for and steady_clock", slept >= std::chrono::milliseconds(29) && slept < std::chrono::seconds(10));
+    std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    std::chrono::duration<double, std::milli> slept = std::chrono::steady_clock::now() - start;
+    bool right = slept.count() >= 80 && slept.count() < 10000;
+    check("sleep_for and steady_clock", right);
+    if (!right) std::cout << "slept " << slept.count() << " ms" << std::endl;
     std::istringstream in("12 3.5 word");
     int whole; double part; std::string word;
     check("streams", in >> whole >> part >> word && whole == 12 && part == 3.5 && word == "word");
