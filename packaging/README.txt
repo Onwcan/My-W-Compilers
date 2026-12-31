@@ -16,7 +16,8 @@ With the zip:
      powershell -ExecutionPolicy Bypass -File C:\My_W_Compilers\install.ps1
 
    It puts the bin folder on your PATH and changes nothing else. At the end of the line, you
-   can add -Gcc to have gcc, g++, gdb and make on PATH too.
+   can add -Gcc to have gcc, g++, gdb and make on PATH too. If other programs with these
+   names are on the PATH of the whole PC, Windows starts those; the script tells you.
 3. Open a new terminal and check the setup:
 
      mywc doctor

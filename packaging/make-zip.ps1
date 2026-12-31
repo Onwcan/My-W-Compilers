@@ -42,6 +42,8 @@ Copy-Item $Mywc "$root\bin\mywcpp.exe"
 Copy-Item "$repo\LICENSE", "$repo\packaging\README.txt", "$repo\packaging\install.ps1" $root
 # Most guides call it make.
 Copy-Item "$root\toolchain\bin\mingw32-make.exe" "$root\toolchain\bin\make.exe"
+# make's own name for the C compiler, which most makefiles use: $(CC).
+Copy-Item "$root\toolchain\bin\gcc.exe" "$root\toolchain\bin\cc.exe"
 Copy-Item "$repo\resources\LICENSE", "$repo\resources\*.specs", "$repo\resources\mywc.cmake" $link
 
 function Invoke-Checked([string] $Program, [string[]] $Arguments) {

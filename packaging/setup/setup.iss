@@ -73,6 +73,9 @@ var
 function SetEnvironmentVariable(Name, Value: string): Boolean;
 external 'SetEnvironmentVariableW@kernel32.dll stdcall';
 
+function ExpandEnvironmentStrings(Source, Target: string; Size: Cardinal): Cardinal;
+external 'ExpandEnvironmentStringsW@kernel32.dll stdcall';
+
 function ToolsAreMissing: Boolean;
 begin
   Result := not DirExists(ExpandConstant('{localappdata}\{#Name}\tools'));
@@ -110,6 +113,70 @@ begin
   Shown := Result;
   StringChangeEx(Shown, NewLine, ' ', True);
   Log('Ready to Install shows: ' + Shown);
+end;
+
+{ The PATH of the whole PC. Windows searches it before the PATH of a user. %NAMES% in it are
+  filled in. }
+function SystemPath: string;
+var
+  Path: string;
+  Size: Cardinal;
+begin
+  Result := '';
+  if not RegQueryStringValue(HKEY_LOCAL_MACHINE, 'SYSTEM\CurrentControlSet\Control\Session Manager\Environment', 'Path', Path) then
+    exit;
+  Size := ExpandEnvironmentStrings(Path, '', 0);
+  if Size < 2 then
+    exit;
+  SetLength(Result, Size);
+  ExpandEnvironmentStrings(Path, Result, Size);
+  SetLength(Result, Size - 1);
+end;
+
+{ The first folder of a PATH that has this program. }
+function FindFirstOnPath(const Path, Name: string): string;
+var
+  Entries: TArrayOfString;
+  Folder: string;
+  I: Integer;
+begin
+  Result := '';
+  Entries := StringSplit(Path, [';'], stExcludeEmpty);
+  for I := 0 to GetArrayLength(Entries) - 1 do begin
+    Folder := RemoveBackslashUnlessRoot(RemoveQuotes(Trim(Entries[I])));
+    if ((Copy(Folder, 2, 1) = ':') or (Copy(Folder, 1, 2) = '\\')) and FileExists(AddBackslash(Folder) + Name) then begin
+      Result := Folder;
+      exit;
+    end;
+  end;
+end;
+
+{ The checkbox for gcc can't do what it says if another compiler is on the PATH of the whole PC,
+  so this tells the user which commands stay with it. "mywc doctor" explains the same. }
+function NextButtonClick(CurPageID: Integer): Boolean;
+var
+  Names: TArrayOfString;
+  Path, Folder, Others, Shown: string;
+  I: Integer;
+begin
+  Result := True;
+  if (CurPageID <> wpSelectTasks) or not WizardIsTaskSelected('gcc') then
+    exit;
+  Path := SystemPath;
+  Names := StringSplit('gcc g++ gdb make', [' '], stAll);
+  for I := 0 to GetArrayLength(Names) - 1 do begin
+    Folder := FindFirstOnPath(Path, Names[I] + '.exe');
+    if Folder <> '' then
+      Others := Others + '    ' + Names[I] + ':  ' + Folder + #13#10;
+  end;
+  Shown := Others;
+  StringChangeEx(Shown, #13#10, ' ', True);
+  Log('Commands of others on the PATH of the whole PC: ' + Shown);
+  if (Others <> '') and not WizardSilent then
+    MsgBox('This PC has other programs with these names:' + #13#10#13#10 + Others + #13#10 +
+      'These commands will still start them, because Windows searches the PATH of the whole PC before yours. ' +
+      'Only an administrator can change that PATH.' + #13#10#13#10 +
+      'mywc and mywcpp aren''t affected. They always use their own GCC.', mbInformation, MB_OK);
 end;
 
 { Puts a folder in front of the user's PATH, or takes it out. Everything else in there stays
@@ -219,8 +286,12 @@ begin
     SetOnPath(ExpandConstant('{app}\toolchain\bin'), WizardIsTaskSelected('gcc'));
     SetOnPath(ExpandConstant('{app}\bin'), True);
     SetUpdateCheck;
-    { For "mywc doctor" on the last page, which starts with the environment of this program. }
-    SetEnvironmentVariable('PATH', ExpandConstant('{app}\bin;') + GetEnv('PATH'));
+    { For "mywc doctor" on the last page, which starts with the environment of this program. The
+      folders have the same order as in a new terminal. }
+    if WizardIsTaskSelected('gcc') then
+      SetEnvironmentVariable('PATH', SystemPath + ExpandConstant(';{app}\toolchain\bin;{app}\bin;') + GetEnv('PATH'))
+    else
+      SetEnvironmentVariable('PATH', ExpandConstant('{app}\bin;') + GetEnv('PATH'));
   end;
 end;
 

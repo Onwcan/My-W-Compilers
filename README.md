@@ -77,6 +77,11 @@ check this too. If you want to build the toolchain yourself, you can do it on Wi
    Windows' settings.
 3. Open a new terminal and run `mywc doctor`.
 
+`mywc` never uses another compiler of your PC, even if that one comes first on PATH. The plain
+commands `gcc`, `g++`, `gdb` and `make` are different: Windows starts the first ones on PATH, and
+it searches the PATH of the whole PC before yours. The installer and `mywc doctor` tell you if
+other programs have these names.
+
 There is also a zip without an installer, `My_W_Compilers-<version>-x64.zip`. Unpack it, for
 example to `C:\`, and run the script `install.ps1` in it, which does the PATH step. The
 `README.txt` in the zip shows the command.
@@ -313,10 +318,12 @@ cargo build --release
 ./tests/test-projects.ps1 -Install C:\t\out\My_W_Compilers -Work C:\t\projects
 ./tests/test-compat.ps1 -Install C:\t\out\My_W_Compilers -Work C:\t\compat
 ./tests/test-folders.ps1 -Install C:\t\out\My_W_Compilers -Work C:\t\folders
+./tests/test-neighbours.ps1 -Install C:\t\out\My_W_Compilers -Work C:\t\neighbours
 ./packaging/setup/make-setup.ps1 -Folder C:\t\out\My_W_Compilers -Out C:\t\setup
 ```
 
-`test-projects.ps1` and `test-folders.ps1` download CMake and Ninja into their work folders.
+`test-projects.ps1`, `test-folders.ps1` and `test-neighbours.ps1` download CMake and Ninja into
+their work folders. `test-neighbours.ps1` puts the other compilers of the PC first on PATH.
 `test-folders.ps1` tries odd names, long paths, read-only and network folders; in CI, with
 `-ChangeWindows`, a full disk too. The last line makes the installer. It downloads Inno Setup,
 checks it, and unpacks it into the output folder.

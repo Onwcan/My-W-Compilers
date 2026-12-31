@@ -8,6 +8,9 @@ use crate::update::REPOSITORY;
 use crate::win::{self, DevDrive, SmartAppControl};
 use crate::{cache, certificates, place, run, sign, tools, update};
 
+/// The commands that the installer can put on PATH too. It checks the same ones.
+const COMMANDS: [&str; 4] = ["gcc", "g++", "gdb", "make"];
+
 /// Prints the results and counts the problems.
 struct Report {
     problems: i32,
@@ -237,6 +240,10 @@ fn check_path(report: &mut Report, toolchain: Option<&Toolchain>) {
     if !compilers.is_empty() {
         report.note(&format!("Other GCCs are on PATH. mywc never uses them:{}", list(&compilers)));
     }
+    let bin = toolchain.map(Toolchain::bin).filter(|bin| is_on_path(bin));
+    if let Some(bin) = &bin {
+        check_commands(report, bin);
+    }
     let runtimes = foreign("libstdc++-6.dll");
     if !runtimes.is_empty() {
         report.note(&format!(
@@ -244,6 +251,39 @@ fn check_path(report: &mut Report, toolchain: Option<&Toolchain>) {
              this\n     DLL. Only with --mywc-dynamic, keep the DLLs that mywc puts next to the \
              program:{}",
             list(&runtimes)
+        ));
+        let first = on_path("libstdc++-6.dll").into_iter().next();
+        if bin.is_some_and(|bin| first.is_some_and(|first| !same_folder(&first, &bin))) {
+            report.note(
+                "Programs built with plain g++ take the first of these DLLs, which may not fit.\n     \
+                 mywcpp has no such problem, and neither has: g++ -static",
+            );
+        }
+    }
+}
+
+fn is_on_path(folder: &Path) -> bool {
+    !path_folders(|other| same_folder(other, folder)).is_empty()
+}
+
+/// The user wants gcc, g++, gdb and make as commands. Windows takes the first ones on PATH, and
+/// it searches the PATH of the whole PC before the user's.
+fn check_commands(report: &mut Report, bin: &Path) {
+    let others: String = COMMANDS
+        .iter()
+        .filter_map(|command| {
+            let first = on_path(&format!("{command}.exe")).into_iter().next()?;
+            let ours = same_folder(&first, bin);
+            (!ours).then(|| format!("\n       {command}: {}", first.display()))
+        })
+        .collect();
+    if others.is_empty() {
+        report.ok("gcc, g++, gdb and make are on PATH too.");
+    } else {
+        report.problem(&format!(
+            "These commands start other programs, whose folders come before ours on PATH:{others}\n     \
+             mywc and mywcpp always use their own GCC. Windows searches the PATH of the whole PC\n     \
+             before yours. To change it, search for \"environment variables\" in the Start menu."
         ));
     }
 }

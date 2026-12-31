@@ -17,6 +17,7 @@ setup.exe                                            inno-setup  mywc           
 unins000.exe                                         inno-setup  -                            the uninstaller, which setup.exe writes
 
 toolchain/bin/gcc.exe                                gcc         libiconv                     C compiler: starts the other programs
+toolchain/bin/cc.exe                                 gcc         libiconv                     gcc.exe with the name that make uses
 toolchain/bin/x86_64-w64-mingw32-gcc.exe             gcc         libiconv                     gcc.exe with its long name
 toolchain/bin/x86_64-w64-mingw32-gcc-*.*.*.exe       gcc         libiconv                     gcc.exe with its version
 toolchain/bin/g++.exe                                gcc         libiconv                     C++ compiler: starts the other programs

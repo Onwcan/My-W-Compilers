@@ -62,11 +62,19 @@ function Test-UserPath([string] $Name, [string] $Expected) {
 
 # Runs a command in cmd with the PATH that a new terminal gets. Only Windows' own folders and
 # the user's PATH, because GitHub's PCs have other compilers.
-function Invoke-NewTerminal([string] $Command) {
+function Invoke-NewTerminal([string] $Command, [string] $System = "$env:SystemRoot\System32;$env:SystemRoot") {
     $old = $env:PATH
-    $env:PATH = "$env:SystemRoot\System32;$env:SystemRoot;$([Environment]::GetEnvironmentVariable('Path', 'User'))"
+    $env:PATH = "$System;$([Environment]::GetEnvironmentVariable('Path', 'User'))"
     $ErrorActionPreference = 'Continue'
     try { "$(& "$env:SystemRoot\System32\cmd.exe" /d /c "$Command 2>&1")" } finally { $env:PATH = $old }
+}
+
+# Which of these commands the PATH of the whole PC has already, as "gcc: folder".
+function Get-Others {
+    $folders = [Environment]::GetEnvironmentVariable('Path', 'Machine').Split(';') | Where-Object { $_ -match '^([A-Za-z]:|\\\\)' } | ForEach-Object { $_.TrimEnd('\') }
+    @(foreach ($name in 'gcc', 'g++', 'gdb', 'make') {
+            $folders | Where-Object { [IO.File]::Exists("$_\$name.exe") } | Select-Object -First 1 | ForEach-Object { "${name}: $_" }
+        })
 }
 
 # Runs the installer or the uninstaller without a window and returns its exit code. -Wait
@@ -94,12 +102,15 @@ try {
     $own = '%USERPROFILE%\my tools;C:\other\;;C:\last one\'
     $bin = "$Folder\bin"
     $tools = "$Folder\toolchain\bin"
+    $others = @(Get-Others)
     # A clean Windows has no PowerShell 7.
     foreach ($shell in 'powershell', 'pwsh' | Where-Object { Get-Command $_ -ErrorAction SilentlyContinue }) {
         $run = { & $shell -NoProfile -ExecutionPolicy Bypass -File "$Folder\install.ps1" @args | Out-Null; if ($LASTEXITCODE) { throw "install.ps1 ended with $LASTEXITCODE" } }
         Set-UserPath $own 'ExpandString'
         & $run
         Test-UserPath "install.ps1 in ${shell}" "ExpandString: $bin;$own"
+        $left = @([Environment]::GetEnvironmentVariables('User').Keys | Where-Object { $_ -like 'MYWC*' })
+        Add-Result "install.ps1 in ${shell}: no other variables" ($left.Count -eq 0) ($left -join ', ')
         & $run -Gcc
         & $run -Gcc
         Test-UserPath "install.ps1 -Gcc, twice" "ExpandString: $tools;$bin;$own"
@@ -107,6 +118,11 @@ try {
         Test-UserPath 'install.ps1 without -Gcc again' "ExpandString: $bin;$own"
         & $run -Remove
         Test-UserPath 'install.ps1 -Remove' "ExpandString: $own"
+        # Windows searches the PATH of the whole PC first, so these commands stay with others.
+        $text = "$(& $shell -NoProfile -ExecutionPolicy Bypass -File "$Folder\install.ps1" -Gcc)"
+        $missing = @($others | Where-Object { -not $text.Contains($_) })
+        Add-Result 'install.ps1 -Gcc: other programs with these names' ($missing.Count -eq 0 -and $text.Contains('still start other programs') -eq ($others.Count -gt 0)) "$text; missing: $($missing -join ', ')"
+        & $run -Remove
     }
     Set-UserPath '' ''
     & $run
@@ -168,6 +184,17 @@ try {
     Add-Result 'the checkbox for new versions, not ticked' (Test-Path $off) $off
     $text = Invoke-NewTerminal 'gcc -dumpversion && make --version && g++ -dumpmachine'
     Add-Result 'a new terminal knows gcc, g++ and make' ($text -match '^\d+\.\d+\.\d+ GNU Make' -and $text.Contains('x86_64-w64-mingw32')) $text
+    # What the installer would show, and what doctor says in a real new terminal.
+    $line = "$(Get-Content "$Work\upgrade.log" | Where-Object { $_.Contains('Commands of others on the PATH') })"
+    $missing = @($others | Where-Object { -not ($line -replace ':  ', ': ').Contains($_) })
+    Add-Result 'the installer knows other programs with these names' ($line -and $missing.Count -eq 0) "$line; missing: $($missing -join ', ')"
+    $text = Invoke-NewTerminal 'mywc doctor'
+    Add-Result 'doctor: gcc is on PATH' ($text.Contains('gcc, g++, gdb and make are on PATH too')) $text
+    if ($others) {
+        $text = Invoke-NewTerminal 'mywc doctor' ([Environment]::GetEnvironmentVariable('Path', 'Machine'))
+        $missing = @($others | Where-Object { -not $text.Contains($_) })
+        Add-Result 'doctor: the PATH of the whole PC comes first' ($text.Contains('These commands start other programs') -and $missing.Count -eq 0) "missing: $($missing -join ', ') ### $text"
+    }
     $r = Invoke-Setup $Setup 'again.log'
     Test-UserPath 'installing again keeps the choice' "ExpandString: $tools;$bin;$own"
 
@@ -219,6 +246,11 @@ try {
     Remove-Item Env:MYWC_TEST_SERVER
     $r = Invoke-Setup $Setup 'updates.log' '/TASKS=updates'
     Add-Result 'the checkbox for new versions, ticked' ($r.Exit -eq 0 -and -not (Test-Path $off) -and (Test-Path "$kept\update-check")) $r.Text
+    Test-UserPath 'PATH: gcc not ticked any more' "ExpandString: $bin;$own"
+    # With entries that Windows accepts but that look different, and gcc is on PATH until the end.
+    Set-UserPath "$($bin.ToUpperInvariant())\;$own" 'ExpandString'
+    $r = Invoke-Setup $Setup 'gcc.log' '/TASKS=gcc,updates'
+    Test-UserPath 'PATH: gcc ticked again' "ExpandString: $tools;$($bin.ToUpperInvariant())\;$own"
 
     # --- Uninstall ------------------------------------------------------------
     # For packaging\list-files.ps1: this file exists only where the installer has run.

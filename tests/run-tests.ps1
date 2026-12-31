@@ -231,7 +231,45 @@ Set-Source 'Makefile' "made.exe: hello.c`n`tgcc -static -o `$@ `$<`n"
 $path = $env:PATH
 $env:PATH = "$tools;$path"
 Test-Build 'plain make' (Join-Path $tools 'make.exe') @() 'made.exe' @('hello from C')
+# Without a makefile, make has its own names for the compilers.
+Copy-Item (Join-Path $Work 'hello.c') (Join-Path $Work 'by_rule.c')
+Test-Build 'make alone: cc' (Join-Path $tools 'make.exe') @('-f', 'NUL', 'by_rule') 'by_rule.exe' @('hello from C')
+Set-Source 'by_rule_cpp.cpp' "#include <iostream>`nint main() { std::cout << `"hello from make`" << std::endl; }"
+Test-Build 'make alone: C++' (Join-Path $tools 'make.exe') @('-f', 'NUL', 'by_rule_cpp') 'by_rule_cpp.exe' @('hello from make')
 $env:PATH = $path
+
+# --- Next to another compiler -----------------------------------------------------
+# One of Windows' programs stands in for all of its tools. tests/test-neighbours.ps1 uses real
+# compilers, which only GitHub's PCs have.
+$other = (New-Item -ItemType Directory (Join-Path $Work 'other compiler\bin')).FullName
+foreach ($name in 'gcc', 'g++', 'cc', 'c++', 'cpp', 'as', 'ld', 'ar', 'ranlib', 'windres', 'gdb', 'make') {
+    Copy-Item "$env:SystemRoot\System32\where.exe" "$other\$name.exe"
+}
+[IO.File]::WriteAllText("$other\libstdc++-6.dll", 'not a DLL')
+Set-Source 'neighbour.cpp' "#include <iostream>`nint main() { std::cout << `"GCC `" << __GNUC__ << std::endl; }"
+Set-Source 'neighbour.rc' '1 RCDATA { "text from a resource" }'
+try {
+    $env:PATH = "$other;$path"
+    Test-Run 'another compiler first on PATH: run' (Invoke-Proc $mywcpp @('run', 'neighbour.cpp')) 0 @('GCC ')
+    New-Item -ItemType Directory (Join-Path $Work 'neighbour') | Out-Null
+    # The other compiler's DLL is no DLL, so the program starts only with ours, which mywc copies.
+    $c = Invoke-Proc $mywcpp @('--mywc-dynamic', 'neighbour.cpp', '-o', 'neighbour\dll.exe')
+    $r = if ($c.Exit) { $c } else { Invoke-Proc (Join-Path $Work 'neighbour\dll.exe') }
+    Test-Run 'another compiler first on PATH: our DLLs' $r 0 @('GCC ')
+    $c = Invoke-Proc (Join-Path $tools 'windres.exe') @('neighbour.rc', 'neighbour.o')
+    Add-Result 'another compiler first on PATH: windres' ($c.Exit -eq 0 -and (Test-HasText (Join-Path $Work 'neighbour.o') 'text from a resource')) (Format-Run $c)
+    $starts = 'These commands start other programs'
+    $r = Invoke-Proc $mywc @('doctor')
+    Add-Result 'doctor: another compiler' ($r.Out.Contains("mywc never uses them:`n       $other") -and -not $r.Out.Contains($starts)) (Format-Run $r)
+    # As after the installer's checkbox for gcc.
+    $env:PATH = "$tools;$path;$other"
+    $r = Invoke-Proc $mywc @('doctor')
+    Add-Result 'doctor: gcc on PATH' ($r.Out.Contains('[ok] gcc, g++, gdb and make are on PATH too.') -and -not $r.Out.Contains($starts)) (Format-Run $r)
+    $env:PATH = "$other;$tools;$path"
+    $r = Invoke-Proc $mywc @('doctor')
+    $missing = @($starts, "gcc: $other", "make: $other", 'g++ -static' | Where-Object { -not $r.Out.Contains($_) })
+    Add-Result 'doctor: gcc on PATH, but another one comes first' ($r.Exit -eq 1 -and $missing.Count -eq 0) "missing: $($missing -join ' | ') ### $(Format-Run $r)"
+} finally { $env:PATH = $path }
 
 # gdb's Python, which shows the vector's values, finds its files from gdb's own folder.
 Set-Source 'values.cpp' "#include <vector>`nvoid stop_here() {}`nint main() { std::vector<int> numbers{1, 2, 3}; stop_here(); }"

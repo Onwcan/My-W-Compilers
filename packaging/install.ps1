@@ -48,13 +48,36 @@ try {
         if ($new) { $key.SetValue('Path', $new, $kind) } else { $key.DeleteValue('Path') }
     }
 } finally { $key.Close() }
-# This deletes a variable that doesn't exist, and tells all programs that something changed.
-[Environment]::SetEnvironmentVariable('MYWC_NO_SUCH_VARIABLE', $null, 'User')
+
+# The first folder of a PATH that has this program.
+function Find-First([string] $Path, [string] $Program) {
+    foreach ($entry in $Path.Split(';')) {
+        $folder = $entry.Trim().Trim('"').TrimEnd('\')
+        if ($folder -match '^([A-Za-z]:|\\\\)' -and [IO.File]::Exists("$folder\$Program")) { return $folder }
+    }
+}
+# This deletes a variable that doesn't exist, and tells all programs that something changed. With
+# $null, PowerShell 7.5 and newer would make an empty variable.
+[Environment]::SetEnvironmentVariable('MYWC_NO_SUCH_VARIABLE', [NullString]::Value, 'User')
 
 if ($Remove) {
     'My_W_Compilers is not on PATH anymore. To remove it completely, delete these two folders:'
     "  $PSScriptRoot"
     "  $env:LOCALAPPDATA\My_W_Compilers"
 } else {
+    if ($Gcc) {
+        # Windows searches the PATH of the whole PC before the PATH of a user.
+        $system = [string] [Environment]::GetEnvironmentVariable('Path', 'Machine')
+        $others = @(foreach ($name in 'gcc', 'g++', 'gdb', 'make') {
+                $folder = Find-First $system "$name.exe"
+                if ($folder) { "  ${name}: $folder" }
+            })
+        if ($others) {
+            'These commands still start other programs, because Windows searches the PATH of the'
+            'whole PC before yours:'
+            $others
+            'mywc and mywcpp always use their own GCC.'
+        }
+    }
     "Done. Open a new terminal, then try: mywc doctor"
 }
