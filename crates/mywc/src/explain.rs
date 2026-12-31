@@ -73,8 +73,8 @@ it. \"mywc doctor\" explains more.";
 
 /// Shown when Smart App Control refuses to start a part of My_W_Compilers.
 pub const TOOL_BLOCKED: &str = "\
-Windows Smart App Control blocked a part of My_W_Compilers. This preview isn't signed yet,
-so it works reliably only on PCs where Smart App Control is off. Run: mywc doctor";
+Windows Smart App Control blocked a part of My_W_Compilers. This is not a bug in your code.
+To see which part, and what you can do, run: mywc doctor";
 
 /// Shown when a part of My_W_Compilers is gone, or a virus scanner doesn't let it start.
 pub const TOOL_LOST: &str = "\

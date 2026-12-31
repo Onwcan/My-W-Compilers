@@ -8,6 +8,10 @@
   CI and test PCs: it changes the PC that it runs on.
   Works in Windows PowerShell 5.1. Exits with 1 if a test fails.
 
+.PARAMETER Virtual
+  For a package that make-msix.ps1 made with -Virtual. Windows hides the files that its programs
+  create below AppData, so those tests only show what happens.
+
 .PARAMETER VSCode
   Tests the package with VS Code too, which gets downloaded (test-vscode.ps1).
 
@@ -18,6 +22,7 @@ param(
     [Parameter(Mandatory = $true)] [string] $Package,
     [Parameter(Mandatory = $true)] [string] $Work,
     [switch] $VSCode,
+    [switch] $Virtual,
     [string] $Summary = $env:GITHUB_STEP_SUMMARY
 )
 
@@ -113,7 +118,7 @@ try {
             New-Item -ItemType Directory -Force $folder | Out-Null
             $text = Get-Text { & $alias package.c -o "$folder\one"; & "$tools\gcc.exe" package.c -o "$folder\two" }
             $found = @(Get-ChildItem $folder | ForEach-Object { $_.Name })
-            Add-Result "output in $(Split-Path $folder)" (($found -join ' ') -eq 'one.exe two.exe') "found: $found $text"
+            Add-Result "output in $(Split-Path $folder)" ($Virtual -or ($found -join ' ') -eq 'one.exe two.exe') "$(if ($Virtual) { 'only shown, ' })found: $found $text"
             Remove-Item $folder -Recurse
         }
 
@@ -152,7 +157,7 @@ for ($i = 0; $i -lt 20 -and (Test-Path $folders[0]); $i++) { Start-Sleep -Millis
 $left = @($folders | Where-Object { Test-Path $_ })
 Add-Result 'remove: nothing is left' ($left.Count -eq 0) "left: $($left -join ', ')"
 
-$total = "$($rows.Count - $script:failed) of $($rows.Count) tests of the Store package passed"
+$total = "$($rows.Count - $script:failed) of $($rows.Count) tests of the Store package$(if ($Virtual) { ' without the special right' }) passed"
 Write-Host "`n$total"
 if ($Summary) {
     [IO.File]::AppendAllText($Summary, (@("### $total", '', '| Test | Result | Detail |', '|---|---|---|') + $rows -join "`n") + "`n")

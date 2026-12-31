@@ -162,6 +162,15 @@ versions from GitHub (54 MB) and checks them against fixed checksums. `mywc tool
 the same at any time, and `mywc tools remove` deletes them. If you have CMake 3.25 and Ninja
 1.11 or newer on PATH, `mywc` uses those.
 
+`find_package` looks for libraries next to every folder on PATH, as always with CMake. So it can
+find those of another compiler, such as MSYS2, and C++ libraries from there may not fit. To
+ignore them, put this before `find_package` in `CMakeLists.txt`, with the folder above the other
+compiler's `bin`:
+
+```cmake
+set(CMAKE_IGNORE_PREFIX_PATH "C:/msys64/ucrt64")
+```
+
 ### Updates
 
 `mywc update` downloads the installer of the newest version, checks it against the SHA-256 that

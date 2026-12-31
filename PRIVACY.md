@@ -28,7 +28,8 @@ Microsoft Store doesn't do it at all, because the Store takes care of updates.
 ## Signing
 
 `mywc sign` uses a certificate that is already on your PC. `mywc` stores only its number, in
-`%LOCALAPPDATA%\My_W_Compilers`, and sends nothing. Two things can use the internet, and neither
+`%LOCALAPPDATA%\My_W_Compilers` (the version for the Microsoft Store: in its own folder, which
+Windows deletes with it), and sends nothing. Two things can use the internet, and neither
 goes to us:
 
 - **`--mywc-timestamp=URL`**, only in builds where you write it. Windows then sends a hash of the

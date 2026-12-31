@@ -128,21 +128,37 @@ fn check_toolchain(report: &mut Report) -> Option<Toolchain> {
         return Some(toolchain);
     }
     let broken = toolchain.broken_programs();
+    let from_store = win::package_family().is_some();
     let version = Command::new(toolchain.bin().join("gcc.exe")).arg("-dumpfullversion").output();
     match version {
         _ if !broken.lost.is_empty() => report.problem(&format!(
             "Parts of the toolchain are missing, or a virus scanner stops them:{}\n     \
              Windows Security > Virus & threat protection > Protection history shows whether\n     \
              Microsoft Defender removed them. To get them back, install My_W_Compilers again\n     \
-             from https://github.com/{REPOSITORY}/releases\n     \
+             from {}\n     \
              If they disappear again, please report it:\n     \
              https://github.com/{REPOSITORY}/issues",
-            list(&broken.lost)
+            list(&broken.lost),
+            if from_store {
+                "the Microsoft Store.".to_string()
+            } else {
+                format!("https://github.com/{REPOSITORY}/releases")
+            }
         )),
         _ if !broken.blocked.is_empty() => report.problem(&format!(
-            "Windows Smart App Control blocks parts of the toolchain:{}\n     This preview \
-             isn't signed yet, so it works reliably only where Smart App Control is off.",
-            list(&broken.blocked)
+            "Windows Smart App Control blocks parts of the toolchain:{}\n     {}",
+            list(&broken.blocked),
+            if from_store {
+                // Microsoft signs the whole package.
+                format!(
+                    "Files from the Microsoft Store are signed, so this should never happen. Please\n     \
+                     report it: https://github.com/{REPOSITORY}/issues"
+                )
+            } else {
+                "This preview isn't signed yet, so it works reliably only where Smart App\n     \
+                 Control is off."
+                    .to_string()
+            }
         )),
         Ok(v) if v.status.success() => report.ok(&format!(
             "GCC {} works: {}",
