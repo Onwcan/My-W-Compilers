@@ -3,7 +3,7 @@
 
 use std::env::consts::EXE_SUFFIX;
 use std::ffi::OsString;
-use std::fs;
+use std::fs::{self, File, TryLockError};
 use std::io::IsTerminal;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -14,6 +14,9 @@ use crate::{cache, doctor, update, win};
 
 /// The folder with the downloaded tools, in the folder that mywc keeps for this user.
 const FOLDER: &str = "tools";
+
+/// A file in the folder of a download. mywc holds a lock on it until the download ends.
+const LOCK: &str = "lock";
 
 type Version = [u32; 3];
 
@@ -257,9 +260,22 @@ fn install(wanted: &[&Tool]) -> Result<()> {
     let _ = fs::remove_dir_all(&new);
     fs::create_dir_all(&new)
         .map_err(|e| format!("can't create the folder {}: {e}", new.display()))?;
+    // Only `is_downloading` needs this, so the download works without it too.
+    let lock = File::create(new.join(LOCK));
+    let _ = lock.as_ref().map(File::try_lock);
     let result = wanted.iter().try_for_each(|tool| tool.install(&tools, &new));
+    drop(lock);
     let _ = fs::remove_dir_all(&new);
     result
+}
+
+/// Whether another mywc is downloading CMake or Ninja at this moment. An interrupted download
+/// doesn't count: its lock is gone with the program.
+fn is_downloading(tools: &Path) -> bool {
+    fs::read_dir(tools).into_iter().flatten().flatten().any(|entry| {
+        File::open(entry.path().join(LOCK))
+            .is_ok_and(|lock| matches!(lock.try_lock(), Err(TryLockError::WouldBlock)))
+    })
 }
 
 /// `mywc tools`
@@ -297,12 +313,20 @@ pub fn command(args: &[OsString]) -> Result<i32> {
 
 /// Which CMake and Ninja projects get. Also for `mywc doctor`.
 pub fn describe() -> String {
+    // The installer can start `mywc doctor` and the download at the same time. This comes before
+    // `find`: a download that ends in between is found.
+    let downloading = cache::home().is_ok_and(|home| is_downloading(&home.join(FOLDER)));
     match find() {
         Ok(tools) => format!(
             "Projects are built with these:\n       {}\n       {}",
             tools.cmake.display(),
             tools.ninja.display()
         ),
+        Err(_) if downloading => {
+            "mywc is downloading CMake and Ninja right now, in another window. \
+             Only\n     projects need them (mywc new, build, test)."
+                .to_string()
+        }
         Err(missing) => format!(
             "This PC doesn't have {}. Only\n     projects need that (mywc new, build, test). To \
              download it: mywc tools install",
@@ -335,6 +359,23 @@ mod tests {
             assert!(tool.top.is_empty() || tool.top.contains(tool.version));
             assert_eq!(tool.sha256.len(), 64);
         }
+    }
+
+    #[test]
+    fn notices_a_running_download() {
+        let tools = std::env::temp_dir().join(format!("mywc-test-loading-{}", std::process::id()));
+        assert!(!is_downloading(&tools));
+        fs::create_dir_all(tools.join("new-7")).unwrap();
+        fs::create_dir_all(tools.join("cmake-4.5.2")).unwrap();
+        assert!(!is_downloading(&tools));
+        let lock = File::create(tools.join("new-7").join(LOCK)).unwrap();
+        assert!(!is_downloading(&tools));
+        lock.try_lock().unwrap();
+        assert!(is_downloading(&tools));
+        // The program has ended, and its folder is still there.
+        drop(lock);
+        assert!(!is_downloading(&tools));
+        fs::remove_dir_all(&tools).unwrap();
     }
 
     #[test]

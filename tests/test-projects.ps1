@@ -145,6 +145,26 @@ try {
 }
 $left = @(Get-ChildItem -LiteralPath $downloads -Force -ErrorAction SilentlyContinue)
 Add-Result 'tools: nothing is left of them' ($left.Count -eq 0) "left: $($left -join ', ')"
+
+# A server that never answers, so the download goes on until this script ends it. The
+# installer can start "mywc doctor" next to a download too.
+$silent = New-Object Net.Sockets.TcpListener ([Net.IPAddress]::Loopback), 0
+$silent.Start()
+$psi = New-Object System.Diagnostics.ProcessStartInfo "$bin\mywc.exe", 'tools install'
+$psi.WorkingDirectory = $Work
+$psi.UseShellExecute = $false
+$psi.CreateNoWindow = $true
+$psi.EnvironmentVariables['MYWC_TEST_SERVER'] = "$($silent.LocalEndpoint.Port)"
+$p = [Diagnostics.Process]::Start($psi)
+try {
+    for ($i = 0; $i -lt 100 -and -not $silent.Pending(); $i++) { Start-Sleep -Milliseconds 100 }
+    Test-Mywc 'tools: another window downloads them' '.' @('tools') 0 @('is downloading CMake and Ninja right now') @("doesn't have")
+} finally {
+    if (-not $p.HasExited) { & "$env:SystemRoot\System32\taskkill.exe" /f /t /pid $p.Id | Out-Null }
+    $p.WaitForExit()
+    $silent.Stop()
+}
+Test-Mywc 'tools: that download was interrupted' '.' @('tools') 0 @("doesn't have CMake", 'mywc tools install') @('right now')
 Test-Mywc 'tools install' '.' @('tools', 'install') 0 @('are ready')
 Test-Mywc 'tools: shows them' '.' @('tools') 0 @("$downloads\cmake-", "$downloads\ninja-")
 Test-Mywc 'tools install again: nothing to do' '.' @('tools', 'install') 0 @('are ready') @('Downloading')
