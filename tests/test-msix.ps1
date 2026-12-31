@@ -113,13 +113,33 @@ try {
         $env:PATH = $path
         Add-Result 'make, cmd and gcc' ($LASTEXITCODE -eq 0 -and $text -match 'linked' -and (Test-Path "$Work\made.exe")) "exit $LASTEXITCODE $text"
 
+        [IO.File]::WriteAllText("$Work\package.rc", '1 RCDATA { "text" }')
+        [IO.File]::WriteAllText("$Work\dlls.cpp", "#include <iostream>`nint main() { std::cout << 1; }`n")
+        $null = Get-Text { & "$tools\gcc.exe" -c package.c -o package.o }
+
         # Everybody must see what the compiler writes below AppData.
         foreach ($folder in "$local\mywc-msix-test", "$env:APPDATA\mywc-msix-test", "$local\Temp\mywc-msix-test") {
             New-Item -ItemType Directory -Force $folder | Out-Null
             $text = Get-Text { & $alias package.c -o "$folder\one"; & "$tools\gcc.exe" package.c -o "$folder\two" }
             $found = @(Get-ChildItem $folder | ForEach-Object { $_.Name })
             Add-Result "output in $(Split-Path $folder)" ($Virtual -or ($found -join ' ') -eq 'one.exe two.exe') "$(if ($Virtual) { 'only shown, ' })found: $found $text"
-            Remove-Item $folder -Recurse
+
+            # That was ld, which gcc starts. These programs write their files themselves, and ld must
+            # find the library that ar made.
+            $text = @(
+                Get-Text { & "$tools\ar.exe" rcs "$folder\three.a" package.o }
+                Get-Text { & "$tools\gcc.exe" -static "$folder\three.a" -o "$folder\four" }
+                Get-Text { & "$tools\windres.exe" package.rc "$folder\five.o" }
+                Get-Text { & $alias --mywc-dynamic dlls.cpp -o "$folder\six" }
+                Push-Location $folder
+                Get-Text { & $alias init vscode }
+                Get-Text { & $alias new seven }
+                Pop-Location
+            ) -join ' '
+            $hidden = @('three.a', 'four.exe', 'five.o', 'six.exe', 'libstdc++-6.dll', '.vscode\tasks.json', 'seven\CMakeLists.txt' |
+                    Where-Object { -not (Test-Path -LiteralPath "$folder\$_") })
+            Add-Result "files of the tools in $(Split-Path $folder)" ($Virtual -or $hidden.Count -eq 0) "$(if ($Virtual) { 'only shown, ' })not there: $($hidden -join ', ') ### $text"
+            Remove-Item $folder -Recurse -Force
         }
 
         $text = Get-Text { & $alias doctor }

@@ -235,7 +235,17 @@ Test-Build 'plain make' (Join-Path $tools 'make.exe') @() 'made.exe' @('hello fr
 Copy-Item (Join-Path $Work 'hello.c') (Join-Path $Work 'by_rule.c')
 Test-Build 'make alone: cc' (Join-Path $tools 'make.exe') @('-f', 'NUL', 'by_rule') 'by_rule.exe' @('hello from C')
 Set-Source 'by_rule_cpp.cpp' "#include <iostream>`nint main() { std::cout << `"hello from make`" << std::endl; }"
-Test-Build 'make alone: C++' (Join-Path $tools 'make.exe') @('-f', 'NUL', 'by_rule_cpp') 'by_rule_cpp.exe' @('hello from make')
+$rule = @('-f', 'NUL', 'by_rule_cpp')
+if ($PackageFamily) {
+    # This program needs libstdc++-6.dll, which is on PATH. But Windows lets no program from outside
+    # load a DLL of a Store package. mywc isn't affected: it links statically or copies the DLLs.
+    $c = Invoke-Proc (Join-Path $tools 'make.exe') $rule
+    $r = Invoke-Proc (Join-Path $Work 'by_rule_cpp.exe')
+    Add-Result 'known limit: a DLL of the package' ($c.Exit -eq 0 -and $r.Exit -in 0, 0xC0000022) (Format-Run $r)
+    Remove-Item (Join-Path $Work 'by_rule_cpp.exe') -ErrorAction SilentlyContinue
+    $rule += 'LDFLAGS=-static'
+}
+Test-Build 'make alone: C++' (Join-Path $tools 'make.exe') $rule 'by_rule_cpp.exe' @('hello from make')
 $env:PATH = $path
 
 # --- Next to another compiler -----------------------------------------------------
