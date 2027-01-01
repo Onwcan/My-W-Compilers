@@ -13,6 +13,10 @@
   Only for the Store package (test-msix.ps1): the name that Windows gave it. The commands
   and the cache are in other folders then, and the install folder can't be renamed.
 
+.PARAMETER Tools
+  Only with PackageFamily: toolchain\bin of the zip that the package was made from. Windows lets
+  nobody start these programs in the package, so the tests use them to look at results.
+
 .EXAMPLE
   .\run-tests.ps1 -Install C:\t\My_W_Compilers -Work C:\t\work
 #>
@@ -20,6 +24,7 @@ param(
     [Parameter(Mandatory = $true)] [string] $Install,
     [Parameter(Mandatory = $true)] [string] $Work,
     [string] $PackageFamily,
+    [string] $Tools,
     [string] $Summary = $env:GITHUB_STEP_SUMMARY
 )
 
@@ -38,7 +43,7 @@ Copy-Item "$PSScriptRoot\src\*" $Work
 $bin = if ($PackageFamily) { "$env:LOCALAPPDATA\Microsoft\WindowsApps" } else { Join-Path $Install 'bin' }
 $mywc = Join-Path $bin 'mywc.exe'
 $mywcpp = Join-Path $bin 'mywcpp.exe'
-$tools = Join-Path $Install 'toolchain\bin'
+if (-not $PackageFamily) { $tools = Join-Path $Install 'toolchain\bin' }
 $cacheName = if ($PackageFamily) { "Packages\$PackageFamily\LocalCache\My_W_Compilers\cache" } else { 'My_W_Compilers\cache' }
 $cache = Join-Path $appData $cacheName
 
@@ -207,8 +212,10 @@ Test-Build 'link an object file' $mywc @('hello.o', '-o', 'hello_o') 'hello_o.ex
 Set-Source 'options.rsp' "hello.c -o 'from a file'"
 Test-Build 'options from a file' $mywc @('@options.rsp') 'from a file.exe' @('hello from C')
 # Without mywc, as with CMake. gcc can link in a folder with a space only with a patch.
-Test-Build 'plain gcc' (Join-Path $tools 'gcc.exe') @('-static', 'hello.c', '-o', 'plain') 'plain.exe' @('hello from C')
-Test-Build 'plain g++' (Join-Path $tools 'g++.exe') @('-static', 'hello.cpp', '-o', 'plainpp') 'plainpp.exe' @('hello from C++, thread, exception')
+if (-not $PackageFamily) {
+    Test-Build 'plain gcc' (Join-Path $tools 'gcc.exe') @('-static', 'hello.c', '-o', 'plain') 'plain.exe' @('hello from C')
+    Test-Build 'plain g++' (Join-Path $tools 'g++.exe') @('-static', 'hello.cpp', '-o', 'plainpp') 'plainpp.exe' @('hello from C++, thread, exception')
+}
 $imports = @(Get-Imports (Join-Path $Work 'hellopp.exe'))
 Add-Result 'programs need no runtime DLLs' ($imports -contains 'kernel32.dll' -and -not ($imports -like 'lib*')) "DLLs: $($imports -join ', ')"
 
@@ -227,26 +234,18 @@ Set-Source 'spaces.rc' "#include `"value.h`"`nVALUE RCDATA { `"text from a resou
 $c = Invoke-Proc (Join-Path $tools 'windres.exe') @('-I', (Join-Path $Work 'inc dir'), (Join-Path $Work 'spaces.rc'), '-o', 'spaces.o')
 Add-Result 'windres: folders with spaces' ($c.Exit -eq 0 -and (Test-HasText (Join-Path $Work 'spaces.o') 'text from a resource')) (Format-Run $c)
 
-Set-Source 'Makefile' "made.exe: hello.c`n`tgcc -static -o `$@ `$<`n"
 $path = $env:PATH
-$env:PATH = "$tools;$path"
-Test-Build 'plain make' (Join-Path $tools 'make.exe') @() 'made.exe' @('hello from C')
-# Without a makefile, make has its own names for the compilers.
-Copy-Item (Join-Path $Work 'hello.c') (Join-Path $Work 'by_rule.c')
-Test-Build 'make alone: cc' (Join-Path $tools 'make.exe') @('-f', 'NUL', 'by_rule') 'by_rule.exe' @('hello from C')
-Set-Source 'by_rule_cpp.cpp' "#include <iostream>`nint main() { std::cout << `"hello from make`" << std::endl; }"
-$rule = @('-f', 'NUL', 'by_rule_cpp')
-if ($PackageFamily) {
-    # This program needs libstdc++-6.dll, which is on PATH. But Windows lets no program from outside
-    # load a DLL of a Store package. mywc isn't affected: it links statically or copies the DLLs.
-    $c = Invoke-Proc (Join-Path $tools 'make.exe') $rule
-    $r = Invoke-Proc (Join-Path $Work 'by_rule_cpp.exe')
-    Add-Result 'known limit: a DLL of the package' ($c.Exit -eq 0 -and $r.Exit -in 0, 0xC0000022) (Format-Run $r)
-    Remove-Item (Join-Path $Work 'by_rule_cpp.exe') -ErrorAction SilentlyContinue
-    $rule += 'LDFLAGS=-static'
+if (-not $PackageFamily) {
+    Set-Source 'Makefile' "made.exe: hello.c`n`tgcc -static -o `$@ `$<`n"
+    $env:PATH = "$tools;$path"
+    Test-Build 'plain make' (Join-Path $tools 'make.exe') @() 'made.exe' @('hello from C')
+    # Without a makefile, make has its own names for the compilers.
+    Copy-Item (Join-Path $Work 'hello.c') (Join-Path $Work 'by_rule.c')
+    Test-Build 'make alone: cc' (Join-Path $tools 'make.exe') @('-f', 'NUL', 'by_rule') 'by_rule.exe' @('hello from C')
+    Set-Source 'by_rule_cpp.cpp' "#include <iostream>`nint main() { std::cout << `"hello from make`" << std::endl; }"
+    Test-Build 'make alone: C++' (Join-Path $tools 'make.exe') @('-f', 'NUL', 'by_rule_cpp') 'by_rule_cpp.exe' @('hello from make')
+    $env:PATH = $path
 }
-Test-Build 'make alone: C++' (Join-Path $tools 'make.exe') $rule 'by_rule_cpp.exe' @('hello from make')
-$env:PATH = $path
 
 # --- Next to another compiler -----------------------------------------------------
 # One of Windows' programs stands in for all of its tools. tests/test-neighbours.ps1 uses real
@@ -271,21 +270,25 @@ try {
     $starts = 'These commands start other programs'
     $r = Invoke-Proc $mywc @('doctor')
     Add-Result 'doctor: another compiler' ($r.Out.Contains("mywc never uses them:`n       $other") -and -not $r.Out.Contains($starts)) (Format-Run $r)
-    # As after the installer's checkbox for gcc.
-    $env:PATH = "$tools;$path;$other"
-    $r = Invoke-Proc $mywc @('doctor')
-    Add-Result 'doctor: gcc on PATH' ($r.Out.Contains('[ok] gcc, g++, gdb and make are on PATH too.') -and -not $r.Out.Contains($starts)) (Format-Run $r)
-    $env:PATH = "$other;$tools;$path"
-    $r = Invoke-Proc $mywc @('doctor')
-    $missing = @($starts, "gcc: $other", "make: $other", 'g++ -static' | Where-Object { -not $r.Out.Contains($_) })
-    Add-Result 'doctor: gcc on PATH, but another one comes first' ($r.Exit -eq 1 -and $missing.Count -eq 0) "missing: $($missing -join ' | ') ### $(Format-Run $r)"
+    if (-not $PackageFamily) {
+        # As after the installer's checkbox for gcc.
+        $env:PATH = "$tools;$path;$other"
+        $r = Invoke-Proc $mywc @('doctor')
+        Add-Result 'doctor: gcc on PATH' ($r.Out.Contains('[ok] gcc, g++, gdb and make are on PATH too.') -and -not $r.Out.Contains($starts)) (Format-Run $r)
+        $env:PATH = "$other;$tools;$path"
+        $r = Invoke-Proc $mywc @('doctor')
+        $missing = @($starts, "gcc: $other", "make: $other", 'g++ -static' | Where-Object { -not $r.Out.Contains($_) })
+        Add-Result 'doctor: gcc on PATH, but another one comes first' ($r.Exit -eq 1 -and $missing.Count -eq 0) "missing: $($missing -join ' | ') ### $(Format-Run $r)"
+    }
 } finally { $env:PATH = $path }
 
 # gdb's Python, which shows the vector's values, finds its files from gdb's own folder.
 Set-Source 'values.cpp' "#include <vector>`nvoid stop_here() {}`nint main() { std::vector<int> numbers{1, 2, 3}; stop_here(); }"
-$c = Invoke-Proc (Join-Path $tools 'g++.exe') @('-g', '-O0', '-static', 'values.cpp', '-o', 'values')
-$r = Invoke-Proc (Join-Path $tools 'gdb.exe') @('-nh', '-batch', '-ex', 'break stop_here', '-ex', 'run', '-ex', 'up', '-ex', 'print numbers', '-ex', 'kill', 'values.exe')
-Add-Result 'plain gdb' ($c.Exit -eq 0 -and $r.Out.Contains('$1 = std::vector of length 3, capacity 3 = {1, 2, 3}')) "g++ $(Format-Run $c); gdb $(Format-Run $r)"
+if (-not $PackageFamily) {
+    $c = Invoke-Proc (Join-Path $tools 'g++.exe') @('-g', '-O0', '-static', 'values.cpp', '-o', 'values')
+    $r = Invoke-Proc (Join-Path $tools 'gdb.exe') @('-nh', '-batch', '-ex', 'break stop_here', '-ex', 'run', '-ex', 'up', '-ex', 'print numbers', '-ex', 'kill', 'values.exe')
+    Add-Result 'plain gdb' ($c.Exit -eq 0 -and $r.Out.Contains('$1 = std::vector of length 3, capacity 3 = {1, 2, 3}')) "g++ $(Format-Run $c); gdb $(Format-Run $r)"
+}
 
 $r = Invoke-Proc $mywc @('bounds.cpp', 'missing.c', '-o', 'x')
 Add-Result 'compiler errors' ($r.Exit -eq 1 -and $r.Err -match 'missing\.c') (Format-Run $r)

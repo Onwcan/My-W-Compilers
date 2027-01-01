@@ -15,6 +15,7 @@ mod project;
 mod run;
 mod sha256;
 mod sign;
+mod start;
 mod toolchain;
 mod tools;
 mod update;
@@ -91,11 +92,15 @@ fn main() {
     std::process::exit(code);
 }
 
-/// mywcpp.exe is the same program under another name.
+/// mywcpp.exe is the same program under another name. In the Store version, both commands start
+/// mywc.exe, and only the command line says which one it was.
 fn command_language() -> Language {
-    let exe = std::env::current_exe().unwrap_or_default();
-    let name = exe.file_stem().and_then(OsStr::to_str).unwrap_or("").to_ascii_lowercase();
-    if name == "mywcpp" {
+    let file = std::env::current_exe().unwrap_or_default();
+    let typed = PathBuf::from(std::env::args_os().next().unwrap_or_default());
+    let is_cpp = |path: &PathBuf| {
+        path.file_stem().is_some_and(|name: &OsStr| name.eq_ignore_ascii_case("mywcpp"))
+    };
+    if [file, typed].iter().any(is_cpp) {
         Language::Cpp
     } else {
         Language::C

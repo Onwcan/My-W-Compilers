@@ -17,6 +17,9 @@
 .PARAMETER PackageFamily
   For the installed Store package, as in run-tests.ps1.
 
+.PARAMETER Tools
+  Only with PackageFamily, as in run-tests.ps1.
+
 .PARAMETER Summary
   A Markdown file for the results. Default: the summary of the GitHub Actions run, if any.
 #>
@@ -24,6 +27,7 @@ param(
     [Parameter(Mandatory = $true)] [string] $Install,
     [Parameter(Mandatory = $true)] [string] $Work,
     [string] $PackageFamily,
+    [string] $Tools,
     [string] $Summary = $env:GITHUB_STEP_SUMMARY
 )
 
@@ -175,7 +179,8 @@ $marks = @($programs | Where-Object { Get-Content -LiteralPath $_.FullName -Stre
 Add-Result 'tools: Windows knows that they are downloads' ($programs.Count -eq 3 -and $marks.Count -eq 3) "$($marks.Count) of $($programs -join ', ')"
 
 # --- The templates --------------------------------------------------------------
-$objdump = Join-Path $Install 'toolchain\bin\objdump.exe'
+if (-not $PackageFamily) { $tools = Join-Path $Install 'toolchain\bin' }
+$objdump = Join-Path $tools 'objdump.exe'
 $i = 0
 foreach ($kind in 'c-console', 'cpp-console', 'c-static-lib', 'cpp-static-lib') {
     $name = @('hello', 'my app', "game $letters", "$letters lib")[$i++]
@@ -310,9 +315,10 @@ Test-Mywc 'settings for VS Code' $moved @('init', 'vscode') 0 @('mywc: test')
 $launch = [IO.File]::ReadAllText("$Work\$moved\.vscode\launch.json")
 Add-Result 'settings for VS Code: both programs' ($launch.Contains('/out/mywc/debug/my_app.exe"') -and $launch.Contains('/out/mywc/debug/my_app_test.exe"') -and -not $launch.Contains($Work)) "$([regex]::Matches($launch, '"program".*') -join '; ')"
 
-# What README.md says about clangd. GitHub's PCs have it.
+# What README.md says about clangd. GitHub's PCs have it. It starts g++ itself, which Windows
+# doesn't allow in a Store package.
 $clangd = "$env:ProgramFiles\LLVM\bin\clangd.exe"
-if (Test-Path $clangd) {
+if (-not $PackageFamily -and (Test-Path $clangd)) {
     Set-File "$moved\.clangd" "CompileFlags:`n  CompilationDatabase: out/mywc/debug`n"
     $ErrorActionPreference = 'Continue'
     $text = (& $clangd "--check=$Work\$moved\src\main.cpp" "--query-driver=$(Split-Path $objdump)\g*.exe" 2>&1 | ForEach-Object { "$_" }) -join "`n"

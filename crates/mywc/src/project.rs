@@ -10,11 +10,12 @@ use std::ffi::OsString;
 use std::fs::{self, File, TryLockError};
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Command;
 use std::time::SystemTime;
 
 use crate::args::{self, Own, Result};
 use crate::json::Json;
+use crate::start::{self, Output};
 use crate::toolchain::Toolchain;
 use crate::tools::{self, Tools};
 use crate::{explain, new, pe, place, run, sign, win};
@@ -285,7 +286,7 @@ impl Project {
     /// input: that is for the program of `run`.
     fn command(&self, program: &Path) -> Command {
         let mut command = Command::new(program);
-        command.current_dir(&self.folder).stdin(Stdio::null());
+        command.current_dir(&self.folder);
         if let Some(path) = path_with(vec![self.toolchain.bin()]) {
             command.env("PATH", path);
         }
@@ -300,26 +301,25 @@ impl Project {
     /// Runs a tool in the terminal and returns its exit code. When a program follows, the
     /// output goes to the error output, so that the program has the normal one for itself.
     fn show(&self, mut command: Command, hidden: bool) -> Result<i32> {
-        if hidden {
-            command.stdout(Stdio::null());
-        } else if matches!(self.request.verb, Verb::Run | Verb::Watch) {
-            command.stdout(std::io::stderr());
-        }
+        let output = match self.request.verb {
+            _ if hidden => Output::Hidden,
+            Verb::Run | Verb::Watch => Output::AsMessages,
+            _ => Output::Shown,
+        };
         let console = win::Utf8Console::new();
-        let mut child = command.spawn().map_err(|e| cant_start(&command, &e))?;
-        win::end_with_us(&child);
-        let status = child.wait().map_err(|e| format!("lost a running tool: {e}"))?;
+        let ended = start::run(&mut command, false, output);
         drop(console);
-        Ok(status.code().unwrap_or(1))
+        Ok(ended.map_err(|e| cant_start(&command, &e))?.code)
     }
 
     /// Runs a tool and returns whether it succeeded, its output and its messages.
     fn output(&self, program: &Path, args: &[&str]) -> Result<(bool, String, String)> {
         let mut command = self.command(program);
         command.args(args);
-        let output = command.output().map_err(|e| cant_start(&command, &e))?;
+        let ended = start::run(&mut command, false, Output::Caught);
+        let ended = ended.map_err(|e| cant_start(&command, &e))?;
         let text = |bytes: &[u8]| String::from_utf8_lossy(bytes).into_owned();
-        Ok((output.status.success(), text(&output.stdout), text(&output.stderr)))
+        Ok((ended.code == 0, text(&ended.output), text(&ended.messages)))
     }
 
     /// What the build folder has to be made with, as the text of its stamp. CMake's settings
@@ -480,14 +480,15 @@ impl Project {
         }
         let mut cmake = self.command(&self.tools.cmake);
         cmake.current_dir(&self.source).arg("--list-presets=configure");
-        let output = cmake.output().map_err(|e| cant_start(&cmake, &e))?;
-        if !output.status.success() {
+        let ended = start::run(&mut cmake, false, Output::Caught);
+        let ended = ended.map_err(|e| cant_start(&cmake, &e))?;
+        if ended.code != 0 {
             return Err(format!(
                 "CMake can't read the presets of this project:\n{}",
-                String::from_utf8_lossy(&output.stderr).trim()
+                String::from_utf8_lossy(&ended.messages).trim()
             ));
         }
-        Ok(preset_names(&String::from_utf8_lossy(&output.stdout)))
+        Ok(preset_names(&String::from_utf8_lossy(&ended.output)))
     }
 
     fn setting_is_on(&self, name: &str) -> bool {
@@ -940,12 +941,14 @@ pub fn test(args: Vec<OsString>) -> Result<i32> {
     let mut ctest = Command::new(&project.tools.ctest);
     ctest
         .current_dir(&project.folder)
-        .stdin(Stdio::null())
         .args(["--output-on-failure", "--no-tests=error", "--output-junit", TEST_RESULTS])
         // Otherwise, a test that lacks a DLL shows a dialog and waits until somebody closes it.
         .args(["--interactive-debug-mode", "0"])
         .args(&project.request.more);
-    let code = project.show(ctest, false)?;
+    let console = win::Utf8Console::new();
+    let ended = start::run_outside(&mut ctest, false, Output::Shown);
+    drop(console);
+    let code = ended.map_err(|e| cant_start(&ctest, &e))?.code;
     if code == 0 || win::smart_app_control() != win::SmartAppControl::On {
         return Ok(code);
     }

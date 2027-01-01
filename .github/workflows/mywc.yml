@@ -223,13 +223,6 @@ jobs:
   store-package:
     if: inputs.store_package
     needs: build
-    strategy:
-      fail-fast: false
-      matrix:
-        # "virtual" has no special right that Microsoft must approve. It shows what works without
-        # it, so it can't make the run fail.
-        kind: [normal, virtual]
-    continue-on-error: ${{ matrix.kind == 'virtual' }}
     runs-on: windows-2025
     timeout-minutes: 45
     steps:
@@ -249,24 +242,21 @@ jobs:
         run: |
           New-Item -ItemType Directory "$env:RUNNER_TEMP\files" | Out-Null
           tar -xf (Get-Item "$env:RUNNER_TEMP\zip\*.zip").FullName -C "$env:RUNNER_TEMP\files"
-          ./packaging/msix/make-msix.ps1 -Folder "$env:RUNNER_TEMP\files\My_W_Compilers" -Out "$env:RUNNER_TEMP\out" -Virtual:($env:KIND -eq 'virtual')
-        env:
-          KIND: ${{ matrix.kind }}
+          ./packaging/msix/make-msix.ps1 -Folder "$env:RUNNER_TEMP\files\My_W_Compilers" -Out "$env:RUNNER_TEMP\out"
 
       - name: Install and test the package
         shell: powershell
         env:
           WITH_VSCODE: ${{ inputs.vscode }}
-          KIND: ${{ matrix.kind }}
         run: >-
           ./tests/test-msix.ps1 -Package (Get-Item "$env:RUNNER_TEMP\out\*.msix").FullName
           -Work "$env:RUNNER_TEMP\test-work" -VSCode:($env:WITH_VSCODE -eq 'true')
-          -Virtual:($env:KIND -eq 'virtual')
+          -Tools "$env:RUNNER_TEMP\files\My_W_Compilers\toolchain\bin"
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: success() || failure()
         with:
-          name: My_W_Compilers-store-package-${{ matrix.kind }}-test
+          name: My_W_Compilers-store-package-test
           path: ${{ runner.temp }}/out/*.msix
           compression-level: 0
           retention-days: 14

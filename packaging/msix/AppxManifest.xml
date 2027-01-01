@@ -4,17 +4,13 @@
   xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10"
   xmlns:uap3="http://schemas.microsoft.com/appx/manifest/uap/windows10/3"
   xmlns:desktop="http://schemas.microsoft.com/appx/manifest/desktop/windows10"
-  xmlns:desktop6="http://schemas.microsoft.com/appx/manifest/desktop/windows10/6"
   xmlns:rescap="http://schemas.microsoft.com/appx/manifest/foundation/windows10/restrictedcapabilities"
-  IgnorableNamespaces="uap uap3 desktop desktop6 rescap">
+  IgnorableNamespaces="uap uap3 desktop rescap">
   <Identity Name="@NAME@" Publisher="@PUBLISHER@" Version="@VERSION@" ProcessorArchitecture="x64" />
   <Properties>
     <DisplayName>My_W_Compilers</DisplayName>
     <PublisherDisplayName>@PUBLISHER_NAME@</PublisherDisplayName>
     <Logo>msix\icon-50.png</Logo>
-    <!-- Otherwise only this package sees the files that it creates below AppData: a program
-         built into the temporary folder, for example, would seem to be missing. -->
-    <desktop6:FileSystemWriteVirtualization>disabled</desktop6:FileSystemWriteVirtualization>
   </Properties>
   <Dependencies>
     <!-- Windows 11 -->
@@ -24,7 +20,11 @@
     <Resource Language="en-us" />
   </Resources>
   <Applications>
-    <!-- An alias is a command that works in every folder, without a change to PATH. -->
+    <!-- The Store takes no program without a place in the Start menu, and a package with several
+         programs may fail its certification. So there is only this one. Windows lets others, such
+         as an editor, start no other program of the package; mywc starts gcc for them.
+         An alias is a command that works in every folder, without a change to PATH. Both start
+         mywc.exe, which looks at the name that was typed. -->
     <Application Id="mywc" Executable="bin\mywc.exe" EntryPoint="Windows.FullTrustApplication">
       <uap:VisualElements DisplayName="My_W_Compilers" Description="GCC and G++ for Windows 11: mywc for C, mywcpp for C++"
         BackgroundColor="transparent" Square150x150Logo="msix\icon-150.png" Square44x44Logo="msix\icon-44.png" />
@@ -32,26 +32,13 @@
         <uap3:Extension Category="windows.appExecutionAlias" Executable="bin\mywc.exe" EntryPoint="Windows.FullTrustApplication">
           <uap3:AppExecutionAlias>
             <desktop:ExecutionAlias Alias="mywc.exe" />
-          </uap3:AppExecutionAlias>
-        </uap3:Extension>
-      </Extensions>
-    </Application>
-    <Application Id="mywcpp" Executable="bin\mywcpp.exe" EntryPoint="Windows.FullTrustApplication">
-      <uap:VisualElements DisplayName="My_W_Compilers (C++)" Description="G++ for Windows 11" AppListEntry="none"
-        BackgroundColor="transparent" Square150x150Logo="msix\icon-150.png" Square44x44Logo="msix\icon-44.png" />
-      <Extensions>
-        <uap3:Extension Category="windows.appExecutionAlias" Executable="bin\mywcpp.exe" EntryPoint="Windows.FullTrustApplication">
-          <uap3:AppExecutionAlias>
             <desktop:ExecutionAlias Alias="mywcpp.exe" />
           </uap3:AppExecutionAlias>
         </uap3:Extension>
       </Extensions>
     </Application>
-    <!-- make-msix.ps1 adds every program of toolchain\bin here. Windows lets others, such as
-         an editor, start only the programs that are named here. -->
   </Applications>
   <Capabilities>
     <rescap:Capability Name="runFullTrust" />
-    <rescap:Capability Name="unvirtualizedResources" />
   </Capabilities>
 </Package>

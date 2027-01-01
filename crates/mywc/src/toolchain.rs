@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 use crate::args::{Language, LinkFiles, Result};
-use crate::{explain, pe, place, win};
+use crate::{explain, pe, place, start, win};
 
 const TARGET: &str = "x86_64-w64-mingw32";
 
@@ -96,12 +96,9 @@ impl Toolchain {
         }
         let compiler = self.compiler(language);
         let console = win::Utf8Console::new();
-        let status = Command::new(&compiler).args(args).status();
+        let ended = start::run(Command::new(&compiler).args(args), true, start::Output::Shown);
         drop(console);
-        let code = match status {
-            Ok(status) => status.code().unwrap_or(1),
-            Err(e) => return Err(cant_start(&compiler, &e)),
-        };
+        let code = ended.map_err(|e| cant_start(&compiler, &e))?.code;
         if code != 0 {
             self.explain_failure();
             if let Some(reason) = place::too_long(args) {

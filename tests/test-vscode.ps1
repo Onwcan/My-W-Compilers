@@ -16,8 +16,8 @@
   The toolchain folder of this mywc.
 
 .PARAMETER Package
-  For the Store package. IntelliSense is only reported there: VS Code can't look up the
-  commands of packages everywhere.
+  For the Store package. IntelliSense is only reported there: VS Code can't look up the Store's
+  commands, and Windows doesn't let it start the package's gcc.
 #>
 param(
     [Parameter(Mandatory = $true)] [string] $Commands,
@@ -104,7 +104,7 @@ $all += [pscustomobject]@{ name = 'no program is left running'; pass = $left.Cou
 $failed = 0
 $notes = 0
 $rows = foreach ($r in $all) {
-    $word = if ($r.pass) { 'PASS' } elseif ($Package -and $r.name -like 'IntelliSense*') { $notes++; 'note' } else { $failed++; 'FAIL' }
+    $word = if ($r.pass) { 'PASS' } elseif ($Package -and $r.name -like '*IntelliSense*') { $notes++; 'note' } else { $failed++; 'FAIL' }
     $detail = "$($r.detail)" -replace '\s+', ' '
     Write-Host "[$word] $($r.name): $detail ($($r.ms) ms)"
     "| $($r.name) | $(if ($word -eq 'FAIL') { '**FAIL**' } else { $word.ToLowerInvariant() }) | $($detail -replace '\|', '\|') |"

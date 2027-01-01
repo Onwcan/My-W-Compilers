@@ -8,21 +8,20 @@
   CI and test PCs: it changes the PC that it runs on.
   Works in Windows PowerShell 5.1. Exits with 1 if a test fails.
 
-.PARAMETER Virtual
-  For a package that make-msix.ps1 made with -Virtual. Windows hides the files that its programs
-  create below AppData, so those tests only show what happens.
+.PARAMETER Tools
+  toolchain\bin of the folder that the package was made from, for looking at the results.
 
 .PARAMETER VSCode
   Tests the package with VS Code too, which gets downloaded (test-vscode.ps1).
 
 .EXAMPLE
-  powershell -File .\test-msix.ps1 -Package C:\t\My_W_Compilers-0.2.0-store.msix -Work C:\t\work
+  powershell -File .\test-msix.ps1 -Package C:\t\My_W_Compilers-0.3.0-store.msix -Work C:\t\work -Tools C:\t\My_W_Compilers\toolchain\bin
 #>
 param(
     [Parameter(Mandatory = $true)] [string] $Package,
     [Parameter(Mandatory = $true)] [string] $Work,
+    [Parameter(Mandatory = $true)] [string] $Tools,
     [switch] $VSCode,
-    [switch] $Virtual,
     [string] $Summary = $env:GITHUB_STEP_SUMMARY
 )
 
@@ -35,6 +34,7 @@ $alias = "$local\Microsoft\WindowsApps\mywc.exe"
 $env:PATH = "$local\Microsoft\WindowsApps;$env:PATH" # on a normal PC it is there already
 New-Item -ItemType Directory -Force $Work | Out-Null
 $Work = (Resolve-Path $Work).Path
+$Tools = (Resolve-Path $Tools).Path
 $script:failed = 0
 $rows = New-Object System.Collections.Generic.List[string]
 
@@ -64,6 +64,12 @@ try {
     $there = @(Get-ChildItem "$local\Microsoft\WindowsApps" -Filter 'mywc*.exe' -Force | ForEach-Object { $_.Name })
     Add-Result 'both commands are there' ($there -contains 'mywc.exe' -and $there -contains 'mywcpp.exe') ($there -join ', ')
 
+    # The Store's own rules, which it checks only when somebody uploads a package.
+    [xml] $manifest = Get-Content "$($app.InstallLocation)\AppxManifest.xml" -Raw
+    $programs = @($manifest.Package.Applications.Application)
+    $right = @($manifest.Package.Capabilities.ChildNodes | ForEach-Object { $_.Name })
+    Add-Result 'the Store takes this package' ($programs.Count -eq 1 -and -not $programs[0].VisualElements.GetAttribute('AppListEntry') -and "$right" -eq 'runFullTrust') "$($programs.Count) program, rights: $right"
+
     # Programs that users build and run must not notice that mywc comes from a package.
     Copy-Item "$PSScriptRoot\src\package.c" $Work
     $file = "$local\mywc-msix-test.txt"
@@ -85,61 +91,71 @@ try {
         $text = Get-Text { & $alias package.c -o package; & .\package.exe }
         Add-Result 'a finished program is not part of the package' ($text -match 'package: none') $text
 
-        # Editors, CMake and others start the tools by their full paths.
-        $tools = "$($app.InstallLocation)\toolchain\bin"
-        $all = @(Get-ChildItem "$tools\*.exe")
+        # Both commands start the same program.
+        $text = Get-Text { mywcpp new four; mywc new five }
+        Add-Result 'mywcpp is for C++, mywc for C' ((Test-Path four\src\main.cpp) -and (Test-Path five\src\main.c)) $text
+
+        # Windows lets nobody outside the package start a program that its manifest doesn't name.
+        # mywc starts them, and lets CMake and everything that CMake starts do that too.
+        $inside = "$($app.InstallLocation)\toolchain\bin"
+        $all = @(Get-ChildItem "$inside\*.exe")
         $refused = @(foreach ($exe in $all) {
                 $start = New-Object Diagnostics.ProcessStartInfo $exe.FullName, '--version'
                 $start.UseShellExecute = $false
-                $start.RedirectStandardInput = $true
-                $start.RedirectStandardOutput = $true
-                $start.RedirectStandardError = $true
-                try {
-                    $p = [Diagnostics.Process]::Start($start)
-                    $p.StandardInput.BaseStream.Close()
-                    $null = $p.StandardOutput.ReadToEndAsync(), $p.StandardError.ReadToEndAsync()
-                    if (-not $p.WaitForExit(20000)) { $p.Kill(); "$($exe.Name): still running after 20 s" }
-                } catch { "$($exe.Name): $($_.Exception.GetBaseException().Message)" }
+                $start.CreateNoWindow = $true
+                try { $p = [Diagnostics.Process]::Start($start); if (-not $p.WaitForExit(5000)) { $p.Kill() } } catch {
+                    if ($_.Exception.GetBaseException().NativeErrorCode -eq 5) { $exe.Name } # ERROR_ACCESS_DENIED
+                }
             })
-        Add-Result 'others can start every tool' ($all.Count -gt 40 -and $refused.Count -eq 0) "$($all.Count) tools; refused: $($refused -join ', ')"
-        $text = Get-Text { & "$tools\gdb.exe" -nh -batch -ex run .\package.exe }
+        Add-Result 'known limit: others can''t start the tools' ($all.Count -gt 40 -and $refused.Count -eq $all.Count) "$($refused.Count) of $($all.Count) refused"
+        $text = Get-Text { & $alias gdb -nh -batch -ex run .\package.exe }
         Add-Result 'a program in gdb is not part of the package' ($text -match 'package: none') "exit $LASTEXITCODE $text"
 
-        # make starts cmd for this command, and cmd is not part of the package.
-        [IO.File]::WriteAllText("$Work\Makefile", "made.exe: package.c`n`tgcc -static -o `$@ `$< && echo linked`n")
-        $path = $env:PATH
-        $env:PATH = "$tools;$path"
-        $text = Get-Text { & "$tools\mingw32-make.exe" }
-        $env:PATH = $path
-        Add-Result 'make, cmd and gcc' ($LASTEXITCODE -eq 0 -and $text -match 'linked' -and (Test-Path "$Work\made.exe")) "exit $LASTEXITCODE $text"
-
-        [IO.File]::WriteAllText("$Work\package.rc", '1 RCDATA { "text" }')
+        $text = Get-Text { & $alias tools install }
+        Add-Result 'tools install' ($LASTEXITCODE -eq 0) "exit $LASTEXITCODE $text"
+        # CMake starts Ninja, Ninja starts cmd, and cmd starts gcc, ar and windres. Only these three
+        # belong to the package.
+        $project = @'
+cmake_minimum_required(VERSION 3.25)
+project(tools LANGUAGES C RC)
+add_library(part STATIC part.c)
+add_executable(app package.c package.rc)
+target_link_libraries(app part)
+add_custom_command(OUTPUT made.exe COMMAND gcc -static ${CMAKE_SOURCE_DIR}/package.c -o made.exe && echo linked by cmd)
+add_custom_target(by_cmd ALL DEPENDS made.exe)
+enable_testing()
+add_test(NAME outside COMMAND app)
+set_tests_properties(outside PROPERTIES PASS_REGULAR_EXPRESSION "package: none")
+'@
         [IO.File]::WriteAllText("$Work\dlls.cpp", "#include <iostream>`nint main() { std::cout << 1; }`n")
-        $null = Get-Text { & "$tools\gcc.exe" -c package.c -o package.o }
 
         # Everybody must see what the compiler writes below AppData.
         foreach ($folder in "$local\mywc-msix-test", "$env:APPDATA\mywc-msix-test", "$local\Temp\mywc-msix-test") {
+            $where = Split-Path $folder
             New-Item -ItemType Directory -Force $folder | Out-Null
-            $text = Get-Text { & $alias package.c -o "$folder\one"; & "$tools\gcc.exe" package.c -o "$folder\two" }
-            $found = @(Get-ChildItem $folder | ForEach-Object { $_.Name })
-            Add-Result "output in $(Split-Path $folder)" ($Virtual -or ($found -join ' ') -eq 'one.exe two.exe') "$(if ($Virtual) { 'only shown, ' })found: $found $text"
-
-            # That was ld, which gcc starts. These programs write their files themselves, and ld must
-            # find the library that ar made.
-            $text = @(
-                Get-Text { & "$tools\ar.exe" rcs "$folder\three.a" package.o }
-                Get-Text { & "$tools\gcc.exe" -static "$folder\three.a" -o "$folder\four" }
-                Get-Text { & "$tools\windres.exe" package.rc "$folder\five.o" }
-                Get-Text { & $alias --mywc-dynamic dlls.cpp -o "$folder\six" }
-                Push-Location $folder
-                Get-Text { & $alias init vscode }
-                Get-Text { & $alias new seven }
-                Pop-Location
-            ) -join ' '
-            $hidden = @('three.a', 'four.exe', 'five.o', 'six.exe', 'libstdc++-6.dll', '.vscode\tasks.json', 'seven\CMakeLists.txt' |
+            $text = Get-Text { & $alias package.c -o "$folder\one"; & $alias --mywc-dynamic dlls.cpp -o "$folder\two" }
+            [IO.File]::WriteAllText("$folder\CMakeLists.txt", $project)
+            [IO.File]::WriteAllText("$folder\package.rc", '1 RCDATA { "text" }')
+            [IO.File]::WriteAllText("$folder\part.c", "int part(void) { return 1; }`n")
+            Copy-Item package.c $folder
+            Push-Location $folder
+            try {
+                $test = Get-Text { & $alias test --verbose }
+                Add-Result "a project in $($where): CMake, cmd and gcc" ($LASTEXITCODE -eq 0 -and $test -match 'linked by cmd' -and $test -match '100% tests passed') "exit $LASTEXITCODE $test"
+                $text += Get-Text { & $alias init vscode; & $alias new three }
+            } finally { Pop-Location }
+            $built = 'CMakeCache.txt', 'app.exe', 'libpart.a', 'made.exe' | ForEach-Object { "out\mywc\debug\$_" }
+            $hidden = @(@('one.exe', 'two.exe', 'libstdc++-6.dll', '.vscode\tasks.json', 'three\CMakeLists.txt') + $built |
                     Where-Object { -not (Test-Path -LiteralPath "$folder\$_") })
-            Add-Result "files of the tools in $(Split-Path $folder)" ($Virtual -or $hidden.Count -eq 0) "$(if ($Virtual) { 'only shown, ' })not there: $($hidden -join ', ') ### $text"
+            Add-Result "others see the files in $where" ($hidden.Count -eq 0) "not there: $($hidden -join ', ') ### $text"
             Remove-Item $folder -Recurse -Force
+        }
+        # Not in a folder of its own, but directly there. Windows may hide such files. Only shown.
+        foreach ($folder in $local, $env:APPDATA) {
+            $file2 = "$folder\mywc-msix-direct.exe"
+            $null = Get-Text { & $alias package.c -o $file2 }
+            Add-Result "only shown: a file directly in $folder" $true "others see it: $(Test-Path $file2)"
+            Remove-Item $file2 -ErrorAction SilentlyContinue
         }
 
         $text = Get-Text { & $alias doctor }
@@ -150,11 +166,11 @@ try {
     }
 
     # All tests of the zip, in a process of their own because they change its variables.
-    $options = @('-Install', $app.InstallLocation, '-PackageFamily', $app.PackageFamilyName, '-Work', "$Work\all")
+    $options = @('-Install', $app.InstallLocation, '-PackageFamily', $app.PackageFamilyName, '-Tools', $Tools, '-Work', "$Work\all")
     if ($Summary) { $options += '-Summary', $Summary }
     powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File "$PSScriptRoot\run-tests.ps1" $options | Out-Host
     Add-Result 'all tests of the zip' ($LASTEXITCODE -eq 0) "exit $LASTEXITCODE"
-    $options = @('-Install', $app.InstallLocation, '-PackageFamily', $app.PackageFamilyName, '-Work', "$Work\projects")
+    $options = @('-Install', $app.InstallLocation, '-PackageFamily', $app.PackageFamilyName, '-Tools', $Tools, '-Work', "$Work\projects")
     if ($Summary) { $options += '-Summary', $Summary }
     powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File "$PSScriptRoot\test-projects.ps1" $options | Out-Host
     Add-Result 'all tests of projects' ($LASTEXITCODE -eq 0) "exit $LASTEXITCODE"
@@ -177,7 +193,7 @@ for ($i = 0; $i -lt 20 -and (Test-Path $folders[0]); $i++) { Start-Sleep -Millis
 $left = @($folders | Where-Object { Test-Path $_ })
 Add-Result 'remove: nothing is left' ($left.Count -eq 0) "left: $($left -join ', ')"
 
-$total = "$($rows.Count - $script:failed) of $($rows.Count) tests of the Store package$(if ($Virtual) { ' without the special right' }) passed"
+$total = "$($rows.Count - $script:failed) of $($rows.Count) tests of the Store package passed"
 Write-Host "`n$total"
 if ($Summary) {
     [IO.File]::AppendAllText($Summary, (@("### $total", '', '| Test | Result | Detail |', '|---|---|---|') + $rows -join "`n") + "`n")

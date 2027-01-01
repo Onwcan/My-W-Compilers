@@ -1,14 +1,17 @@
 //! The few Windows functions that the standard library doesn't offer.
 
 use std::ffi::{c_void, OsStr, OsString};
-use std::io;
+use std::fs::File;
+use std::io::{self, Read};
 use std::os::windows::ffi::OsStrExt;
 use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
-use std::os::windows::io::AsRawHandle;
+use std::os::windows::io::{AsHandle, AsRawHandle, FromRawHandle, OwnedHandle};
 use std::path::{Path, PathBuf};
-use std::process::Child;
+use std::process::{Child, Command};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
+
+use crate::start::{add_part, Ended, Output};
 
 /// `ERROR_SYSTEM_INTEGRITY_POLICY_VIOLATION`: Smart App Control refused to start a file.
 pub const ERROR_BLOCKED: i32 = 4551;
@@ -33,6 +36,13 @@ const JOB_EXTENDED_LIMITS: i32 = 9;
 const JOB_SILENT_BREAKAWAY_OK: u32 = 0x1000;
 const JOB_KILL_ON_CLOSE: u32 = 0x2000;
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+const CREATE_UNICODE_ENVIRONMENT: u32 = 0x0400;
+const EXTENDED_STARTUPINFO_PRESENT: u32 = 0x0008_0000;
+const STARTF_USESTDHANDLES: u32 = 0x0100;
+const HANDLE_FLAG_INHERIT: u32 = 1;
+const INFINITE: u32 = u32::MAX;
+const PROC_THREAD_ATTRIBUTE_DESKTOP_APP_POLICY: usize = 0x2_0012;
+const PROCESS_CREATION_DESKTOP_APP_BREAKAWAY_DISABLE_PROCESS_TREE: u32 = 2;
 
 #[repr(C)]
 #[derive(Default)]
@@ -67,12 +77,24 @@ struct VolumeState {
     reserved: u32,
 }
 
-/// `STARTUPINFOW`; only the size is used.
+/// `STARTUPINFOW`
 #[repr(C)]
 #[derive(Default)]
 struct StartupInfo {
     size: u32,
-    rest: [usize; 12],
+    texts: [usize; 3],
+    window: [u32; 7],
+    flags: u32,
+    more: [usize; 2],
+    /// Input, output, messages.
+    streams: [usize; 3],
+}
+
+/// `STARTUPINFOEXW`
+#[repr(C)]
+struct StartupInfoEx {
+    basic: StartupInfo,
+    attributes: *mut c_void,
 }
 
 /// `PROCESS_INFORMATION`
@@ -99,6 +121,25 @@ extern "system" {
         startup: *const StartupInfo,
         process: *mut ProcessInfo,
     ) -> i32;
+    fn InitializeProcThreadAttributeList(
+        list: *mut c_void,
+        count: u32,
+        flags: u32,
+        size: *mut usize,
+    ) -> i32;
+    fn UpdateProcThreadAttribute(
+        list: *mut c_void,
+        flags: u32,
+        attribute: usize,
+        value: *const c_void,
+        size: usize,
+        old_value: *mut c_void,
+        old_size: *mut usize,
+    ) -> i32;
+    fn DeleteProcThreadAttributeList(list: *mut c_void);
+    fn SetHandleInformation(handle: *mut c_void, mask: u32, flags: u32) -> i32;
+    fn WaitForSingleObject(handle: *mut c_void, milliseconds: u32) -> u32;
+    fn GetExitCodeProcess(process: *mut c_void, code: *mut u32) -> i32;
     fn GetConsoleProcessList(list: *mut u32, len: u32) -> u32;
     fn DeviceIoControl(
         device: *mut c_void,
@@ -244,14 +285,14 @@ impl Drop for Utf8Console {
 /// Makes Windows end `child` when mywc itself is killed (an editor's Stop button, for
 /// example), so that no program is left running unseen. Programs that `child` starts
 /// itself are not affected.
-pub fn end_with_us(child: &Child) {
+pub fn end_with_us(child: &impl AsRawHandle) {
     // The job handle stays open on purpose: Windows closes it when mywc ends, which is what
     // ends the child.
     new_job(child, JOB_KILL_ON_CLOSE | JOB_SILENT_BREAKAWAY_OK);
 }
 
 /// Puts `child` into a new job, which ends its programs when its handle is closed.
-fn new_job(child: &Child, flags: u32) -> *mut c_void {
+fn new_job(child: &impl AsRawHandle, flags: u32) -> *mut c_void {
     let limits = JobLimits { flags, ..JobLimits::default() };
     let size = std::mem::size_of::<JobLimits>() as u32;
     // SAFETY: `limits` has the size and layout that this information class needs, and
@@ -337,6 +378,148 @@ pub fn start_apart(program: &Path, args: &[OsString]) -> io::Result<()> {
         CloseHandle(started.process);
     }
     Ok(())
+}
+
+/// The names and values that a command's program gets, as one block. Windows doesn't tell big
+/// and small letters in names apart, and wants the names sorted.
+fn environment(command: &Command) -> Vec<u16> {
+    let mut all: Vec<(OsString, OsString)> = std::env::vars_os().collect();
+    for (name, value) in command.get_envs() {
+        all.retain(|(other, _)| !other.eq_ignore_ascii_case(name));
+        all.extend(value.map(|value| (name.to_owned(), value.to_owned())));
+    }
+    all.sort_by_key(|(name, _)| name.to_ascii_uppercase());
+    let mut block = Vec::new();
+    for (name, value) in all {
+        block.extend(name.encode_wide().chain([u16::from(b'=')]).chain(value.encode_wide()));
+        block.push(0);
+    }
+    // The end is an empty text. A block without names needs a second zero.
+    block.extend([0, 0]);
+    block
+}
+
+/// Runs a tool until it ends. It and everything that it starts is a part of our package, so that
+/// it can start gcc. The standard library can't do that yet (rust-lang/rust#114854).
+pub fn run_in_package(command: &Command, input: bool, output: Output) -> io::Result<Ended> {
+    let nothing = || File::options().read(true).write(true).open("NUL").map(OwnedHandle::from);
+    let (mut caught_output, mut caught_messages) = (None, None);
+    let catch = |caught: &mut Option<io::PipeReader>| {
+        let (read, write) = io::pipe()?;
+        *caught = Some(read);
+        io::Result::Ok(OwnedHandle::from(write))
+    };
+    let streams = [
+        if input { io::stdin().as_handle().try_clone_to_owned() } else { nothing() }?,
+        match output {
+            Output::Shown => io::stdout().as_handle().try_clone_to_owned(),
+            Output::AsMessages => io::stderr().as_handle().try_clone_to_owned(),
+            Output::Hidden => nothing(),
+            Output::Caught => catch(&mut caught_output),
+        }?,
+        match output {
+            Output::Caught => catch(&mut caught_messages),
+            _ => io::stderr().as_handle().try_clone_to_owned(),
+        }?,
+    ];
+
+    let mut line = Vec::new();
+    for part in [command.get_program()].into_iter().chain(command.get_args()) {
+        add_part(&mut line, &part.encode_wide().collect::<Vec<u16>>());
+    }
+    line.push(0);
+    let text = |text: &OsStr| text.encode_wide().chain([0]).collect::<Vec<u16>>();
+    let program = text(command.get_program());
+    let folder = command.get_current_dir().map(|folder| text(folder.as_os_str()));
+    let environment = environment(command);
+
+    let policy = PROCESS_CREATION_DESKTOP_APP_BREAKAWAY_DISABLE_PROCESS_TREE;
+    let mut size = 0;
+    // SAFETY: without a list, this only says how large a list for one attribute is.
+    unsafe { InitializeProcThreadAttributeList(std::ptr::null_mut(), 1, 0, &mut size) };
+    let mut list = vec![0usize; size.div_ceil(std::mem::size_of::<usize>())];
+    let attributes: *mut c_void = list.as_mut_ptr().cast();
+    let mut startup = StartupInfoEx {
+        basic: StartupInfo {
+            size: std::mem::size_of::<StartupInfoEx>() as u32,
+            flags: STARTF_USESTDHANDLES,
+            streams: streams.each_ref().map(|stream| stream.as_raw_handle() as usize),
+            ..StartupInfo::default()
+        },
+        attributes,
+    };
+    let mut started =
+        ProcessInfo { process: std::ptr::null_mut(), thread: std::ptr::null_mut(), ids: [0; 2] };
+    // SAFETY: `list` has the size that Windows named, and `policy` lives as long as the list. The
+    // texts end with a zero, `environment` with two, and `line` may be changed. `startup` has the
+    // size that it names, `streams` keeps its handles open, and `started` has room for the answer.
+    // The thread's handle is closed once, and the process's handle gets an owner.
+    let process = unsafe {
+        if InitializeProcThreadAttributeList(attributes, 1, 0, &mut size) == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        let mut ok = UpdateProcThreadAttribute(
+            attributes,
+            0,
+            PROC_THREAD_ATTRIBUTE_DESKTOP_APP_POLICY,
+            (&raw const policy).cast(),
+            std::mem::size_of_val(&policy),
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+        );
+        if ok != 0 {
+            for stream in &streams {
+                // A program without a console has no streams to pass on.
+                SetHandleInformation(
+                    stream.as_raw_handle(),
+                    HANDLE_FLAG_INHERIT,
+                    HANDLE_FLAG_INHERIT,
+                );
+            }
+            ok = CreateProcessW(
+                program.as_ptr(),
+                line.as_mut_ptr(),
+                std::ptr::null(),
+                std::ptr::null(),
+                1,
+                CREATE_UNICODE_ENVIRONMENT | EXTENDED_STARTUPINFO_PRESENT,
+                environment.as_ptr().cast(),
+                folder.as_ref().map_or(std::ptr::null(), |folder| folder.as_ptr()),
+                (&raw mut startup).cast(),
+                &mut started,
+            );
+        }
+        let error = io::Error::last_os_error();
+        DeleteProcThreadAttributeList(attributes);
+        if ok == 0 {
+            return Err(error);
+        }
+        CloseHandle(started.thread);
+        OwnedHandle::from_raw_handle(started.process)
+    };
+    end_with_us(&process);
+    // Otherwise, reading what the tool writes would never end.
+    drop(streams);
+
+    let read = |caught: Option<io::PipeReader>| {
+        let mut bytes = Vec::new();
+        caught.map_or(Ok(0), |mut pipe| pipe.read_to_end(&mut bytes)).map(|_| bytes)
+    };
+    // Both at once: a tool waits when nobody reads one of them.
+    let (output, messages) = std::thread::scope(|scope| {
+        let messages = scope.spawn(|| read(caught_messages));
+        (read(caught_output), messages.join().expect("reading doesn't panic"))
+    });
+    let mut code = 1;
+    // SAFETY: `process` keeps the handle open, and `code` has room for the answer.
+    let ok = unsafe {
+        WaitForSingleObject(process.as_raw_handle(), INFINITE) == 0
+            && GetExitCodeProcess(process.as_raw_handle(), &mut code) != 0
+    };
+    if !ok {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(Ended { code: code as i32, output: output?, messages: messages? })
 }
 
 /// Marks a file as coming from the internet, as browsers do, so that Windows treats it like
@@ -483,6 +666,9 @@ mod tests {
         assert_eq!(std::mem::size_of::<ProcessMemoryCounters>(), 72);
         assert_eq!(std::mem::size_of::<VolumeState>(), 16);
         assert_eq!(std::mem::size_of::<StartupInfo>(), 104);
+        assert_eq!(std::mem::offset_of!(StartupInfo, flags), 60);
+        assert_eq!(std::mem::offset_of!(StartupInfo, streams), 80);
+        assert_eq!(std::mem::size_of::<StartupInfoEx>(), 112);
         assert_eq!(std::mem::size_of::<ProcessInfo>(), 24);
     }
 }
