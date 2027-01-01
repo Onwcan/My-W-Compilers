@@ -96,10 +96,10 @@ impl Toolchain {
         std::env::join_paths(folders).unwrap_or(old)
     }
 
-    /// Whether the toolchain has a program of this name, such as "make". A name with a dot or a
+    /// Whether the toolchain has a program of this name, such as "make" or "ld.bfd". A name with a
     /// slash is always a file of the user.
     pub fn has_tool(&self, name: &str) -> bool {
-        let plain = |c: char| c.is_ascii_lowercase() || c.is_ascii_digit() || "+-_".contains(c);
+        let plain = |c: char| c.is_ascii_lowercase() || c.is_ascii_digit() || "+-_.".contains(c);
         !name.starts_with('-')
             && name.chars().all(plain)
             && self.bin().join(format!("{name}.exe")).is_file()
@@ -112,7 +112,9 @@ impl Toolchain {
         if let Some(reason) = place::endless_temp() {
             return Err(reason);
         }
-        let mut command = Command::new(name);
+        // Windows takes what follows a dot for the ending.
+        let ending = if name.contains('.') { ".exe" } else { "" };
+        let mut command = Command::new(format!("{name}{ending}"));
         command.args(args).env("PATH", self.path());
         // It starts the user's program, as gdb does.
         let start = if name == "gdbserver" { start::run_outside } else { start::run };
@@ -253,5 +255,31 @@ mod tests {
         for same in [r"C:\a", r"\\?\UNC\server\share", r"\\server\share"] {
             assert_eq!(plain(same.into()), PathBuf::from(same));
         }
+    }
+
+    #[test]
+    fn words_that_are_tools() {
+        let install = std::env::temp_dir().join(format!("mywc-test-tools-{}", std::process::id()));
+        let root = install.join("toolchain");
+        std::fs::create_dir_all(root.join("bin")).unwrap();
+        for name in ["make.exe", "c++.exe", "ld.bfd.exe", "x86_64-gcc-16.2.0.exe", "-c.exe"] {
+            std::fs::write(root.join("bin").join(name), "").unwrap();
+        }
+        let toolchain = Toolchain { root, link: LinkFiles { dir: install.clone() } };
+        for tool in ["make", "c++", "ld.bfd", "x86_64-gcc-16.2.0"] {
+            assert!(toolchain.has_tool(tool), "{tool}");
+        }
+        for file in ["make.exe", "main.c", "ld", "-c", "./make", "../bin/make", "", "."] {
+            assert!(!toolchain.has_tool(file), "{file}");
+        }
+        // A tool starts by its name, also with a dot in it. Here, each one is this test program.
+        #[cfg(windows)]
+        for tool in ["make", "ld.bfd"] {
+            let file = toolchain.bin().join(format!("{tool}.exe"));
+            std::fs::copy(std::env::current_exe().unwrap(), file).unwrap();
+            let nothing = ["--list".into(), "no test has this name".into()];
+            assert_eq!(toolchain.run_tool(tool, &nothing), Ok(0), "{tool}");
+        }
+        let _ = std::fs::remove_dir_all(&install); // a virus scanner may still read the programs
     }
 }

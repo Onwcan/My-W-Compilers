@@ -402,16 +402,18 @@ fn environment(command: &Command) -> Vec<u16> {
     block
 }
 
-/// The file of a command's program. One without a folder is on the PATH that the command gets, as
-/// the standard library does it too.
+/// The file of a command's program. One without a folder is on the PATH that the command gets, and
+/// one without a dot ends with .exe, as the standard library does it too.
 fn find_program(command: &Command) -> PathBuf {
     let program = Path::new(command.get_program());
     let path = command.get_envs().find(|(name, _)| name.eq_ignore_ascii_case("PATH"));
     let folders = path.and_then(|(_, value)| value).filter(|_| program.components().count() == 1);
+    let file =
+        if program.extension().is_some() { program.into() } else { program.with_extension("exe") };
     folders
         .into_iter()
         .flat_map(std::env::split_paths)
-        .map(|folder| folder.join(program).with_extension("exe"))
+        .map(|folder| folder.join(&file))
         .find(|file| file.is_file())
         .unwrap_or_else(|| program.into())
 }
@@ -729,10 +731,13 @@ mod tests {
         let folder = std::env::temp_dir().join(format!("mywc-test-find-{}", std::process::id()));
         let tool = folder.join("a b").join("c++filt.exe");
         std::fs::create_dir_all(folder.join("a b")).unwrap();
+        let linker = folder.join("ld.bfd.exe");
         std::fs::write(&tool, "").unwrap();
+        std::fs::write(&linker, "").unwrap();
         let path = std::env::join_paths([&folder, &folder.join("a b")]).unwrap();
         let found = |name: &str| find_program(Command::new(name).env("Path", &path));
         assert_eq!(found("c++filt"), tool);
+        assert_eq!(found("ld.bfd.exe"), linker);
         assert_eq!(found("other"), Path::new("other"));
         assert_eq!(found(r"x\c++filt"), Path::new(r"x\c++filt"));
         assert_eq!(find_program(&Command::new("c++filt")), Path::new("c++filt"));

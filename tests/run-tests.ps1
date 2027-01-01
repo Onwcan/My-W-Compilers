@@ -260,7 +260,12 @@ Set-Source 'info.rc' @'
 #include <windows.h>
 1 VERSIONINFO
 BEGIN
-    BLOCK "StringFileInfo" { BLOCK "040904B0" { VALUE "ProductName", "made with mywc" } }
+    BLOCK "StringFileInfo" {
+        BLOCK "040904B0" {
+            VALUE "FileVersion", "1.0" // without it, PowerShell shows no text at all
+            VALUE "ProductName", "made with mywc"
+        }
+    }
     BLOCK "VarFileInfo" { VALUE "Translation", 0x409, 1200 }
 END
 '@
