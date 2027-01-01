@@ -205,7 +205,8 @@ fn compile(command: Language, args: Vec<OsString>) -> Result<i32> {
     let language = args::language(command, &seen);
     let mut gcc = args::defaults(&own, &seen, &toolchain.link);
     gcc.extend(args);
-    gcc.extend(args::library(language, &seen).map(OsString::from));
+    gcc.extend(args::libraries(language, &seen).into_iter().map(OsString::from));
+    args::name_import_libraries(&mut gcc, &seen, &toolchain.library_folders());
     let code = toolchain.compile(language, &gcc)?;
     let Some(program) = args::output(&seen).filter(|_| code == 0) else { return Ok(code) };
     place::note_hidden(&program);

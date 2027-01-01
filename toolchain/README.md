@@ -121,6 +121,9 @@ let us ship it with gdb.
   way works only for programs that use `libstdc++-6.dll`. It also sets
   `target-charset` to UTF-8, which is what GCC writes into programs.
 
+gdb also uses a library that Python brings along: expat, which reads XML. Windows' list of the
+DLLs in a program reaches gdb in that form, so without it breakpoints in a DLL don't work.
+
 ## Sources
 
 `sources.txt` lists every tarball with its SHA-256 and one or more download addresses,

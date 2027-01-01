@@ -5,11 +5,11 @@
 
 .DESCRIPTION
   Unpacks the zip, marks its files as downloaded from the internet (as File Explorer does),
-  and runs five test scripts of this repository. tests\test-setup.ps1 installs and
+  and runs six test scripts of this repository. tests\test-setup.ps1 installs and
   uninstalls My_W_Compilers for the current user, without the installer's pages, and puts the
   user's PATH back. Then toolchain\test\run-tests.ps1 with -CleanPC, tests\run-tests.ps1,
-  tests\test-projects.ps1 and tests\test-folders.ps1 test the unpacked zip. The last two need
-  the internet: each lets mywc download CMake and Ninja (54 MB) into -Out. Changes no other settings. Needs only this
+  tests\test-programs.ps1, tests\test-projects.ps1 and tests\test-folders.ps1 test the unpacked zip.
+  The last two need the internet: each lets mywc download CMake and Ninja (54 MB) into -Out. Changes no other settings. Needs only this
   repository's tests and toolchain\test folders and the PowerShell that comes with Windows.
   Exits with 1 if a test fails.
 
@@ -101,6 +101,7 @@ Unblock-File $Setup
 $ok = Invoke-Tests 'installer' "$repo\tests\test-setup.ps1" @('-Setup', $Setup, '-Folder', $install)
 $ok = (Invoke-Tests 'toolchain' "$repo\toolchain\test\run-tests.ps1" @('-Toolchain', "$install\toolchain", '-CleanPC')) -and $ok
 $ok = (Invoke-Tests 'mywc' "$repo\tests\run-tests.ps1" @('-Install', $install)) -and $ok
+$ok = (Invoke-Tests 'programs' "$repo\tests\test-programs.ps1" @('-Install', $install)) -and $ok
 $ok = (Invoke-Tests 'projects' "$repo\tests\test-projects.ps1" @('-Install', $install)) -and $ok
 $ok = (Invoke-Tests 'folders' "$repo\tests\test-folders.ps1" @('-Install', $install)) -and $ok
 Write-Result $(if ($ok) { 'PASSED' } else { 'FAILED' })

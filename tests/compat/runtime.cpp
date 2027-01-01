@@ -67,6 +67,11 @@ int main() {
     first.join();
     second.join();
     check("condition_variable", order.size() == 200 && order.substr(0, 4) == "0101");
+    // The processor does this only with a lock, which is in a library of its own.
+    struct two { long long first, second; };
+    std::atomic<two> both(two{1, 2});
+    two old = both.exchange({3, 4}), now = both;
+    check("atomic variables of 16 bytes", old.first == 1 && old.second == 2 && now.first == 3 && now.second == 4);
     // Windows can end a wait too early, by up to one tick of its clock (16 ms).
     auto start = std::chrono::steady_clock::now();
     std::this_thread::sleep_for(std::chrono::milliseconds(100));

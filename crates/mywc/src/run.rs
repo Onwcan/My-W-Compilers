@@ -466,7 +466,8 @@ impl Job {
             gcc.push("-pipe".into());
         }
         gcc.extend(request.build.iter().cloned());
-        gcc.extend(args::library(language, seen).map(OsString::from));
+        gcc.extend(args::libraries(language, seen).into_iter().map(OsString::from));
+        args::name_import_libraries(&mut gcc, seen, &toolchain.library_folders());
 
         let certificate = sign::chosen_for_run(request.own.sign);
         let used = certificate.as_deref().unwrap_or("");

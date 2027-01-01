@@ -206,6 +206,7 @@ s_gdb() {
     --with-libgmp-prefix="$(winpath "$GDB_DEPS")" \
     --with-libmpfr-prefix="$(winpath "$GDB_DEPS")" \
     --with-libiconv-prefix="$(winpath "$GDB_DEPS")" \
+    --with-libexpat-prefix="$(winpath "$GDB_PYTHON/expat")" \
     CFLAGS="$HOST_CFLAGS" CXXFLAGS="$HOST_CFLAGS" LDFLAGS="$HOST_MANIFEST_LDFLAGS"
   make -j"$JOBS" all-gdb all-gdbserver
   make install-gdb install-gdbserver DESTDIR="$OUT"

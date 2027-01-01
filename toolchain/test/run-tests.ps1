@@ -468,9 +468,12 @@ $g = Invoke-Proc (Tool 'gcc.exe') @('-g', '-O0', '-static', 'hello.c', '-o', 'he
 if ($g.Exit -ne 0) {
     Add-Result 'gdb stops at a breakpoint' $false "compile failed: $($g.Output.Trim())"
 } else {
-    $d = Invoke-Proc (Tool 'gdb.exe') @('-nx', '-batch', '-ex', 'break depth', '-ex', 'run', '-ex', 'bt 1', '-ex', 'kill', 'hello_g.exe')
+    $d = Invoke-Proc (Tool 'gdb.exe') @('-nx', '-batch', '-ex', 'break depth', '-ex', 'run', '-ex', 'bt 1', '-ex', 'info sharedlibrary', '-ex', 'kill', 'hello_g.exe')
     $stops = ($d.Output -split '\r?\n' | Where-Object { $_ -match '^#0|Breakpoint 1,' }) -join ' | '
     Add-Result 'gdb stops at a breakpoint' ($d.Output -match 'depth \(n=100\)') "$stops; $(Format-Exit $d.Exit)"
+    # Needs expat in gdb. Without it, gdb knows no DLL and nothing inside one.
+    $dlls = @($d.Output -split '\r?\n' | Where-Object { $_ -match '^0x.*\.dll$|XML' } | ForEach-Object { ($_ -split '[\\/]')[-1] })
+    Add-Result 'gdb knows the DLLs of a program' ($dlls -contains 'ntdll.dll' -and $dlls -contains 'ucrtbase.dll') ($dlls -join ', ')
 }
 
 # gdb's own Python, with variables set that belong to another Python (PYTHONHOME alone

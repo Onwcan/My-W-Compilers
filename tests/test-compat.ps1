@@ -172,6 +172,7 @@ $why = [ordered]@{
     '-Bstatic instead of -Bdynamic' = 'finished programs need no extra DLLs'
     '-lgcc_eh instead of -lgcc_s' = 'the same, for C++ exceptions'
     '-lstdc++exp' = '`std::println`, stack traces and `import std` work; other programs stay the same'
+    '-latomic' = 'atomic variables of 16 bytes work; other programs stay the same'
     '--stack 268435456' = '256 MB of stack, like the generous default on Linux; only reserved, not used'
     'utf8\mywc-utf8.o' = 'the console shows UTF-8 text'
     'utf8\default-manifest.o instead of default-manifest.o' = 'the program itself uses UTF-8, for file names and for arguments'
@@ -230,8 +231,8 @@ $cases = @(
     @('C program', 'gcc', $mywc, @('same.c', '-o', 'x'), $exe),
     @('C++ program', 'g++', $mywcpp, @('same.cpp', '-o', 'x'), @($why.Keys)),
     @('C program with -static', 'gcc', $mywc, @('-static', 'same.c', '-o', 'x'), @($exe | Where-Object { $_ -notlike '-Bstatic*' })),
-    @('DLL', 'gcc', $mywc, @('-shared', 'same.c', '-o', 'x.dll'), @($define, '-L utf8')),
-    @('C++ DLL', 'g++', $mywcpp, @('-shared', 'same.cpp', '-o', 'x.dll'), @($define, '-L utf8', '-lstdc++exp')),
+    @('DLL', 'gcc', $mywc, @('-shared', 'same.c', '-o', 'x.dll'), @($define, '-L utf8', '-latomic')),
+    @('C++ DLL', 'g++', $mywcpp, @('-shared', 'same.cpp', '-o', 'x.dll'), @($define, '-L utf8', '-lstdc++exp', '-latomic')),
     @('C++ without its library', 'g++', $mywcpp, @('-static', '-nostdlib++', 'same.cpp', '-lstdc++', '-o', 'x'), @($exe | Where-Object { $_ -notlike '-Bstatic*' })),
     @('own printf setting', 'gcc', $mywc, @('-c', '-D__USE_MINGW_ANSI_STDIO=0', 'same.c'), @())
 )
@@ -260,12 +261,18 @@ Test-Same '-S' gcc $mywc @('-S', '-O2', 'same.c') @('same.s')
 Test-Same '-c with debug information' gcc $mywc @('-c', '-g', '-O2', 'same.c') @('same.o')
 Test-Same '-c, C++' g++ $mywcpp @('-c', '-O2', 'same.cpp') @('same.o')
 Test-Same '-c, C++ with mywc' g++ $mywc @('-c', '-O2', 'same.cpp') @('same.o')
-# What -lstdc++exp promises: a program that uses nothing of it doesn't change. The linker
-# writes the time into every program, except with this option.
-$parts = @('-static', '-Wl,--no-insert-timestamp', '-D__USE_MINGW_ANSI_STDIO=1', 'same.cpp', '-o')
-$c = @((Invoke-Proc "$tools\g++.exe" ($parts + 'without.exe')), (Invoke-Proc "$tools\g++.exe" ($parts + 'with.exe' + '-lstdc++exp')))
-$same = (Test-Path "$Work\with.exe") -and (Get-FileHash "$Work\without.exe").Hash -eq (Get-FileHash "$Work\with.exe").Hash
-Add-Result 'same as gcc: a C++ program next to one with -lstdc++exp' $same "$(Format-Run $c[0]) $(Format-Run $c[1])"
+# What these libraries promise: a program that uses nothing of them doesn't change. The linker
+# writes the time into every program, except with this option, and the name into every DLL.
+foreach ($case in @('a C program', 'gcc', 'same.c', '-static', @('-latomic')), @('a C++ program', 'g++', 'same.cpp', '-static', @('-lstdc++exp', '-latomic')),
+    @('a C++ DLL', 'g++', 'same.cpp', '-shared', @('-lstdc++exp', '-latomic'))) {
+    $parts = @($case[3], '-Wl,--no-insert-timestamp', '-D__USE_MINGW_ANSI_STDIO=1', $case[2], '-o', 'x.dll')
+    Remove-Item "$Work\x.dll" -ErrorAction SilentlyContinue
+    $c = Invoke-Proc "$tools\$($case[1]).exe" $parts
+    $without = if (Test-Path "$Work\x.dll") { (Get-FileHash "$Work\x.dll").Hash; Remove-Item "$Work\x.dll" }
+    $d = Invoke-Proc "$tools\$($case[1]).exe" ($parts + $case[4])
+    $same = $without -and (Test-Path "$Work\x.dll") -and $without -eq (Get-FileHash "$Work\x.dll").Hash
+    Add-Result "same as gcc: $($case[0]) next to one with $($case[4] -join ' ')" $same "$(Format-Run $c) $(Format-Run $d)"
+}
 Test-Same '-MMD' gcc $mywc @('-c', '-MMD', '-MF', 'same.d', 'same.c') @('same.o', 'same.d')
 Test-Same 'options from a file' gcc $mywc @('-S', '@options.txt') @('same.s')
 Test-Same '-x' gcc $mywc @('-x', 'c', '-S', 'strange name.txt', '-o', 'strange.s') @('strange.s')

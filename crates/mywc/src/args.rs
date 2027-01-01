@@ -259,23 +259,82 @@ pub fn defaults(own: &Own, args: &[OsString], files: &LinkFiles) -> Vec<OsString
     out
 }
 
-/// The library that every C++ program gets after the user's own files. `std::println`, stack
-/// traces and `import std` need it on Windows, and g++ doesn't link it by itself. A program
-/// that uses nothing of it stays the same, byte for byte. `args` have their @files expanded.
-pub fn library(language: Language, args: &[OsString]) -> Option<&'static str> {
-    const LIBRARY: &str = "-lstdc++exp";
+/// The libraries that every program gets after the user's own files, because GCC doesn't link them
+/// by itself on Windows: `std::println`, stack traces and `import std` need the first one, and
+/// atomic variables of 16 bytes the second one. A program that uses nothing of them stays the
+/// same, byte for byte. `args` have their @files expanded.
+pub fn libraries(language: Language, args: &[OsString]) -> Vec<&'static str> {
+    const CPP: &str = "-lstdc++exp";
+    const ATOMIC: &str = "-latomic";
     let texts: Vec<_> = args.iter().map(|a| a.to_string_lossy()).collect();
-    let refused = [LIBRARY, "-nostdlib", "-nodefaultlibs", "-nostdlib++"];
-    // After an option without its value, gcc would take the library for that value.
+    let has = |options: &[&str]| texts.iter().any(|a| options.contains(&&**a));
+    // After an option without its value, gcc would take a library for that value.
     let unfinished = texts.last().is_some_and(|a| TAKES_VALUE.contains(&&**a));
     // "-" is source code from the input.
-    let has_input = !input_positions(args).is_empty() || texts.iter().any(|a| a == "-");
-    let wanted = language == Language::Cpp
-        && links(&texts)
-        && has_input
-        && !texts.iter().any(|a| refused.contains(&&**a))
-        && !unfinished;
-    wanted.then_some(LIBRARY)
+    let has_input = !input_positions(args).is_empty() || has(&["-"]);
+    if !links(&texts) || !has_input || unfinished || has(&["-nostdlib", "-nodefaultlibs"]) {
+        return Vec::new();
+    }
+    let mut found = Vec::new();
+    if language == Language::Cpp && !has(&[CPP, "-nostdlib++"]) {
+        found.push(CPP);
+    }
+    // GCC has its own option against this library, for the systems where it links it.
+    if !has(&[ATOMIC, "-fno-link-libatomic"]) {
+        found.push(ATOMIC);
+    }
+    found
+}
+
+/// A DLL comes with an import library, such as libparts.dll.a, or has none at all. gcc finds both
+/// by `-lparts`, but with `-static`, which we add, the linker looks only for libparts.a. So this
+/// names the right file, unless there is a static library of that name, in the user's folders or
+/// in `ours`. `gcc` is the finished command line, `args` the user's own with its @files expanded.
+pub fn name_import_libraries(gcc: &mut [OsString], args: &[OsString], ours: &[PathBuf]) {
+    if !gcc.iter().any(|a| a == "-static") || args.iter().any(|a| a == "-static") {
+        return;
+    }
+    let mut folders = Vec::new();
+    for (i, arg) in args.iter().enumerate() {
+        let text = arg.to_string_lossy();
+        match text.strip_prefix("-L") {
+            Some("") => folders.extend(args.get(i + 1).map(PathBuf::from)),
+            Some(folder) => folders.push(folder.into()),
+            None => {}
+        }
+    }
+    if let Some(more) = std::env::var_os("LIBRARY_PATH") {
+        folders.extend(std::env::split_paths(&more));
+    }
+    let mut follows = false; // the name of a library, after "-l" alone
+    for arg in gcc {
+        let text = arg.to_string_lossy();
+        let start = if follows { "" } else { "-l" };
+        let name = text.strip_prefix(start).filter(|name| !name.is_empty() && !name.contains(':'));
+        let file = name.and_then(|name| import_library(name, &folders, ours));
+        follows = !follows && text == "-l";
+        if let Some(file) = file {
+            *arg = format!("{start}:{file}").into();
+        }
+    }
+}
+
+/// What the linker takes for `-lNAME` if there is no static library, in its own order.
+fn import_library(name: &str, folders: &[PathBuf], ours: &[PathBuf]) -> Option<String> {
+    let library = format!("lib{name}.a");
+    if folders.iter().chain(ours).any(|folder| folder.join(&library).is_file()) {
+        return None;
+    }
+    let files = [
+        format!("lib{name}.dll.a"),
+        format!("{name}.dll.a"),
+        format!("{name}.lib"),
+        format!("lib{name}.lib"),
+        format!("lib{name}.dll"),
+        format!("{name}.dll"),
+    ];
+    let found = |folder: &PathBuf| files.iter().find(|file| folder.join(file).is_file());
+    folders.iter().find_map(found).cloned()
 }
 
 /// Whether `run` adds -pipe: not if the user says no, wants the temporary files, or has
@@ -421,29 +480,87 @@ mod tests {
     }
 
     #[test]
-    fn cpp_programs_get_the_library_for_println() {
-        let library = |args: &[&str]| library(language(Language::C, &os(args)), &os(args));
+    fn programs_get_libraries_that_gcc_leaves_out() {
+        let libraries =
+            |args: &[&str]| libraries(language(Language::C, &os(args)), &os(args)).join(" ");
         for args in [
             &["a.cpp"][..],
             &["-shared", "a.cpp", "-o", "a.dll"],
             &["-###", "-xc++", "a.txt"],
             &["-xc++", "-"],
         ] {
-            assert_eq!(library(args), Some("-lstdc++exp"), "{args:?}");
+            assert_eq!(libraries(args), "-lstdc++exp -latomic", "{args:?}");
         }
         for args in [
             &["a.c"][..],
-            &["-c", "a.cpp"],
-            &["-E", "a.cpp"],
-            &["-xc++", "-v"],
+            &["a.o", "-o", "a"],
             &["a.cpp", "-lstdc++exp"],
+            &["a.cpp", "-nostdlib++"],
+        ] {
+            assert_eq!(libraries(args), "-latomic", "{args:?}");
+        }
+        for args in [&["a.cpp", "-latomic"][..], &["a.cpp", "-fno-link-libatomic"]] {
+            assert_eq!(libraries(args), "-lstdc++exp", "{args:?}");
+        }
+        for args in [
+            &["-c", "a.cpp"][..],
+            &["-E", "a.c"],
+            &["-r", "a.o"],
+            &["-xc++", "-v"],
             &["a.cpp", "-nostdlib"],
+            &["a.c", "-nodefaultlibs"],
             &["a.cpp", "-o"],
         ] {
-            assert_eq!(library(args), None, "{args:?}");
+            assert_eq!(libraries(args), "", "{args:?}");
         }
         // Object files don't show their language, but the command does.
-        assert_eq!(super::library(Language::Cpp, &os(&["a.o"])), Some("-lstdc++exp"));
+        assert_eq!(super::libraries(Language::Cpp, &os(&["a.o"])), ["-lstdc++exp", "-latomic"]);
+    }
+
+    #[test]
+    fn finds_import_libraries_of_dlls() {
+        let top = std::env::temp_dir().join(format!("mywc-test-import-{}", std::process::id()));
+        for file in [
+            "one/libparts.dll.a",
+            "one/both.lib",
+            "one/libboth.dll.a",
+            "two/libboth.a",
+            "two/old.dll",
+            "one/user32.lib",
+            "toolchain/libuser32.a",
+        ] {
+            let file = top.join(file);
+            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+            std::fs::write(file, "").unwrap();
+        }
+        let (one, two, toolchain) = (top.join("one"), top.join("two"), [top.join("toolchain")]);
+        let named = |before: &[&str], args: &[&str]| {
+            let mut user = vec![OsString::from("-L"), one.clone().into()];
+            user.push(format!("-L{}", two.display()).into());
+            user.extend(os(args));
+            let mut gcc = os(before);
+            gcc.extend(user.iter().cloned());
+            name_import_libraries(&mut gcc, &user, &toolchain);
+            gcc.split_off(before.len() + 3)
+        };
+        let ours = ["-static"];
+        assert_eq!(named(&ours, &["a.c", "-lparts"]), os(&["a.c", "-l:libparts.dll.a"]));
+        assert_eq!(
+            named(&ours, &["-l", "parts", "-lold"]),
+            os(&["-l", ":libparts.dll.a", "-l:old.dll"])
+        );
+        // A static library comes first, as with -static alone. Others are up to the linker.
+        for same in [
+            &["-lboth", "-luser32"][..],
+            &["-lm", "-l:libparts.dll.a", "-l", "user32", "parts"],
+            &["-l"],
+        ] {
+            assert_eq!(named(&ours, same), os(same));
+        }
+        // Without -static, gcc finds them itself. With a -static of the user, it must not.
+        assert_eq!(named(&[], &["-lparts"]), os(&["-lparts"]));
+        assert_eq!(named(&ours, &["-static", "-lparts"]), os(&["-static", "-lparts"]));
+        std::fs::remove_dir_all(&top).unwrap();
     }
 
     #[test]

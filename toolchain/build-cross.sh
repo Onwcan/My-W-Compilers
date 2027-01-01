@@ -239,7 +239,7 @@ s2_gdb() {
     "${GDB_OPTS[@]}" --with-python="$GDB_PYTHON_CONFIG" \
     --with-gmp="$DEPS" --with-mpfr="$DEPS" \
     --with-libgmp-prefix="$DEPS" --with-libmpfr-prefix="$DEPS" \
-    --with-libiconv-prefix="$DEPS" \
+    --with-libiconv-prefix="$DEPS" --with-libexpat-prefix="$GDB_PYTHON/expat" \
     CFLAGS="$HOST_CFLAGS" CXXFLAGS="$HOST_CFLAGS" LDFLAGS="$(manifest_ldflags)"
   make -j"$JOBS" all-gdb all-gdbserver
   make install-gdb install-gdbserver DESTDIR="$OUT"

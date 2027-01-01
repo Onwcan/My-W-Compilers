@@ -309,8 +309,8 @@ project(modern CXX)
 set(CMAKE_CXX_STANDARD 23)
 add_executable(modern main.cpp)
 '@
-Set-File 'modern\main.cpp' "#include <print>`n#include <stacktrace>`nint main() { std::println(`"{} {}`", `"modern`", std::stacktrace::current().size() > 0); }`n"
-Test-Mywc 'C++23: println and stacktrace' 'modern' @('run') 0 @('modern true')
+Set-File 'modern\main.cpp' "#include <atomic>`n#include <print>`n#include <stacktrace>`nstruct two { long long a, b; };`nint main() { std::atomic<two> both(two{1, 2}); std::println(`"{} {} {}`", `"modern`", std::stacktrace::current().size() > 0, both.load().b); }`n"
+Test-Mywc 'C++23: println, stacktrace and atomics of 16 bytes' 'modern' @('run') 0 @('modern true 2')
 
 New-Item -ItemType Directory "$Work\empty" | Out-Null
 Test-Mywc 'no project here' 'empty' @('build') 1 @('there is no CMakeLists.txt', 'mywc new hello')

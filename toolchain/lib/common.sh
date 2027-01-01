@@ -119,7 +119,9 @@ GCC_OPTS=(
 
 # gdb and gdbserver. gdb gets our own Python (see PYTHON_OPTS) and a start-up file that
 # turns on the pretty-printers for the C++ standard library (gdb/gdbinit.py). The
-# builds add --with-python=$GDB_PYTHON_CONFIG.
+# builds add --with-python=$GDB_PYTHON_CONFIG. Without expat, gdb can't read the list of
+# the DLLs that a program has loaded, and so knows nothing inside a DLL. Python's source
+# brings expat along (see install_python_library).
 GDB_OPTS=(
   --target="$TARGET"
   --disable-nls
@@ -133,7 +135,7 @@ GDB_OPTS=(
   --disable-gprofng
   --with-system-gdbinit="$PREFIX/share/mywc/gdbinit.py"
   --without-guile
-  --without-expat
+  --with-expat
   --without-lzma
   --without-debuginfod
   --with-pkgversion="$PKGVERSION"
@@ -492,6 +494,12 @@ install_python_library() {
   libs="-lpython$series -Wl,--start-group$libs -Wl,--end-group $PYTHON_LIBS"
   cp -R "$(src python)/Include" "$GDB_PYTHON/include"
   cp pyconfig.h "$GDB_PYTHON/include/"
+  # expat for gdb itself, in a folder of its own, away from Python's many headers.
+  mkdir -p "$GDB_PYTHON/expat/include" "$GDB_PYTHON/expat/lib"
+  for f in expat.h expat_external.h pyexpatns.h; do
+    cp "$(src python)/Modules/expat/$f" "$GDB_PYTHON/expat/include/"
+  done
+  cp "$GDB_PYTHON/lib/libexpat.a" "$GDB_PYTHON/expat/lib/"
   # gdb's configure runs this as: SCRIPT .../python-config.py --OPTION. With the
   # exec-prefix, gdb looks for lib/pythonX.Y next to its own bin folder.
   cat >"$GDB_PYTHON_CONFIG" <<EOF

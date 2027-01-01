@@ -180,6 +180,10 @@ set_tests_properties(outside PROPERTIES PASS_REGULAR_EXPRESSION "package: none")
     if ($Summary) { $options += '-Summary', $Summary }
     powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File "$PSScriptRoot\test-projects.ps1" $options | Out-Host
     Add-Result 'all tests of projects' ($LASTEXITCODE -eq 0) "exit $LASTEXITCODE"
+    $options = @('-Install', $app.InstallLocation, '-PackageFamily', $app.PackageFamilyName, '-Work', "$Work\programs")
+    if ($Summary) { $options += '-Summary', $Summary }
+    powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File "$PSScriptRoot\test-programs.ps1" $options | Out-Host
+    Add-Result 'all tests of programs for Windows and the debugger' ($LASTEXITCODE -eq 0) "exit $LASTEXITCODE"
     if ($VSCode) {
         $options = @('-Commands', (Split-Path $alias), '-Toolchain', "$($app.InstallLocation)\toolchain", '-Work', "$Work\vscode")
         if ($Summary) { $options += '-Summary', $Summary }

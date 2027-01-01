@@ -12,6 +12,8 @@ const TARGET: &str = "x86_64-w64-mingw32";
 
 /// Gives a program that VS Code debugs a full console.
 const GDB_CONSOLE: &str = include_str!("vscode/gdb_console.py");
+/// Says how to build a program that gdb knows nothing about.
+const GDB_HINT: &str = include_str!("gdb_hint.py");
 
 /// Exit code of a program that Smart App Control stopped because of one of its DLLs.
 const DLL_BLOCKED: i32 = 0xC0E9_0002_u32 as i32;
@@ -168,13 +170,21 @@ impl Toolchain {
         }
     }
 
+    /// Where the linker finds the toolchain's own libraries.
+    pub fn library_folders(&self) -> Vec<PathBuf> {
+        let lib = self.root.join("lib");
+        let mut folders = vec![self.root.join(TARGET).join("lib"), lib.clone()];
+        let versions = std::fs::read_dir(lib.join("gcc").join(TARGET));
+        folders.extend(versions.into_iter().flatten().flatten().map(|version| version.path()));
+        folders
+    }
+
     /// Runs gdb and returns its exit code. `editor`: VS Code starts it, not a person.
     pub fn debug(&self, args: &[OsString], editor: bool) -> Result<i32> {
         let gdb = self.bin().join("gdb.exe");
+        let script = if editor { GDB_CONSOLE } else { GDB_HINT };
         let mut command = Command::new(&gdb);
-        if editor {
-            command.arg("-iex").arg(format!("python exec(r'''{GDB_CONSOLE}''')"));
-        }
+        command.arg("-iex").arg(format!("python exec(r'''{script}''')"));
         let mut child = command.args(args).spawn().map_err(|e| cant_start(&gdb, &e))?;
         win::end_with_us(&child);
         let status = child.wait().map_err(|e| format!("lost the running gdb: {e}"))?;

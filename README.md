@@ -113,7 +113,22 @@ built, and `run --time` shows its time and memory.
 ends the old program first, together with everything that program has started, and it starts
 nothing while the code has errors. Ctrl+C ends it.
 
-`mywc gdb main.exe` starts the toolchain's gdb. Build with `-g` first.
+`mywc gdb main.exe` starts the toolchain's gdb. Build with `-g` first; if you forgot it, `mywc`
+says so.
+
+### DLLs
+
+```powershell
+mywc -shared parts.c -o parts.dll      # a DLL
+mywc main.c parts.dll -o main          # a program that uses it
+```
+
+An import library works too: `-Wl,--out-implib,libparts.dll.a` makes one, and `-L. -lparts` finds
+it. A DLL uses GCC's own DLLs, and `mywc` copies the ones it needs next to it.
+
+If program and DLL give each other C++ objects or exceptions, they have to share one C++ library.
+Build the program with `--mywc-dynamic` then. With functions in C (`extern "C"`) between them,
+that isn't necessary.
 
 The other tools work the same way: `mywc make`, `mywc windres app.rc app.o`, `mywc objdump -d
 main.exe` and so on. They find each other and GCC, also if `gcc` isn't on PATH. `mywc gcc` and
@@ -320,9 +335,14 @@ These are the defaults. Everything else is your command line as it is:
 | a stack of 256 MB, for programs | deep recursion works as on Linux |
 | `-D__USE_MINGW_ANSI_STDIO=1` | `printf` follows the C standard, also for `long double` |
 | `-lstdc++exp`, for C++ | `std::println`, stack traces and `import std` need it. A program without them stays the same |
+| `-latomic` | atomic variables of 16 bytes need it, for example two pointers in one `std::atomic`. A program without them stays the same |
 
 Your own options win: `mywc help` lists the options that turn a default off. `tests/test-compat.ps1`
 compares both command lines, and it tests what works of C11 to C++26.
+
+With `-static`, the linker doesn't find a DLL's import library by `-lNAME`. So `mywc` looks into your
+`-L` folders, and names the file (`-l:libNAME.dll.a`), unless you or the toolchain have a static
+library of that name.
 
 CI builds and tests every change to it and puts it together with the newest toolchain into
 a zip and an installer. To do the same on your PC, you need Rust, PowerShell 7 and the GitHub CLI, which
@@ -334,6 +354,7 @@ cargo build --release
 ./packaging/make-zip.ps1 -Toolchain C:\t\toolchain\mingw64 -Mywc target\release\mywc.exe -Out C:\t\out
 ./tests/run-tests.ps1 -Install C:\t\out\My_W_Compilers -Work C:\t\work
 ./tests/test-projects.ps1 -Install C:\t\out\My_W_Compilers -Work C:\t\projects
+./tests/test-programs.ps1 -Install C:\t\out\My_W_Compilers -Work C:\t\programs
 ./tests/test-compat.ps1 -Install C:\t\out\My_W_Compilers -Work C:\t\compat
 ./tests/test-folders.ps1 -Install C:\t\out\My_W_Compilers -Work C:\t\folders
 ./tests/test-neighbours.ps1 -Install C:\t\out\My_W_Compilers -Work C:\t\neighbours

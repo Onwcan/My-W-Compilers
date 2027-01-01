@@ -34,6 +34,12 @@ int main(void) {
         right &= pthread_join(threads[i], &result) == 0 && (intptr_t)result == i + 1000;
     }
     check("8 threads, each with its own data", right && total == 8000 && own == 0);
+    // The processor does this only with a lock, which is in a library of its own.
+    struct two { long long first, second; };
+    _Atomic struct two both = {1, 2};
+    struct two old = atomic_exchange(&both, ((struct two){3, 4}));
+    struct two now = atomic_load(&both);
+    check("atomic variables of 16 bytes", old.first == 1 && old.second == 2 && now.first == 3 && now.second == 4);
     volatile int before = 3;
     int jumped = setjmp(back);
     if (!jumped) { before = 4; deeper(10); }

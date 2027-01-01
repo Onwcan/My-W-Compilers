@@ -128,6 +128,10 @@ jobs:
       - name: Test next to other compilers
         run: ./tests/test-neighbours.ps1 -Install "$env:RUNNER_TEMP\my programs\My_W_Compilers" -Work "$env:RUNNER_TEMP\neighbours"
 
+      # C and C++ together, windows, icons, libraries, DLLs, and the debugger.
+      - name: Test programs for Windows and the debugger
+        run: ./tests/test-programs.ps1 -Install "$env:RUNNER_TEMP\my programs\My_W_Compilers" -Work "$env:RUNNER_TEMP\programs"
+
       # What works of C11 to C++26, and what mywc adds to gcc's command line.
       - name: Test the language standards
         run: ./tests/test-compat.ps1 -Install "$env:RUNNER_TEMP\my programs\My_W_Compilers" -Work "$env:RUNNER_TEMP\compat"
