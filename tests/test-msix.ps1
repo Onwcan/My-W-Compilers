@@ -193,8 +193,25 @@ set_tests_properties(outside PROPERTIES PASS_REGULAR_EXPRESSION "package: none")
         $app | Reset-AppxPackage
         $after = @(Get-ChildItem $app.InstallLocation -Recurse -File).Count
         $gone = -not (Test-Path $link)
-        $text = Get-Text { & $alias run "$Work\package.c" }
-        Add-Result 'reset: only the link goes, and it comes back' ($gone -and $before -eq $after -and $text -match 'package: none' -and [IO.File]::Exists($compiler)) "link gone: $gone; $before files, then $after; $text"
+        Add-Result 'reset: only the link goes' ($gone -and $before -eq $after) "link gone: $gone; $before files, then $after"
+        # Windows takes the commands away too. If and when they come back is up to Windows, so the
+        # test only says it, and starts mywc from its folder if it has to.
+        $clock = [Diagnostics.Stopwatch]::StartNew()
+        while (-not (Get-Command $alias -ErrorAction SilentlyContinue) -and $clock.Elapsed.TotalSeconds -lt 30) { Start-Sleep -Milliseconds 100 }
+        $start = $alias
+        $note = "the command was there after $($clock.ElapsedMilliseconds) ms"
+        if (-not (Get-Command $alias -ErrorAction SilentlyContinue)) {
+            $start = "$($app.InstallLocation)\bin\mywc.exe"
+            $note = "the command didn't come back in 30 s, package: $([bool] (Get-AppxPackage $name))"
+        }
+        $text = Get-Text { & $start run "$Work\package.c" }
+        $back = [IO.File]::Exists($compiler)
+        if ($start -ne $alias) {
+            # Does it help to register the package again?
+            try { Add-AppxPackage -Register "$($app.InstallLocation)\AppxManifest.xml" -DisableDevelopmentMode } catch { $note += "; $_" }
+            $note += "; registered again: $([bool] (Get-Command $alias -ErrorAction SilentlyContinue))"
+        }
+        Add-Result 'reset: the link comes back' ($text -match 'package: none' -and $back) "$note; link: $back; $text"
     }
 } catch {
     Add-Result 'the test itself' $false "$_"
