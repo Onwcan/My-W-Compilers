@@ -247,6 +247,56 @@ if (-not $PackageFamily) {
     $env:PATH = $path
 }
 
+# --- GCC's other tools ----------------------------------------------------------------
+# mywc starts all of them, so they work without gcc on PATH, and in the Store version too.
+$words = @(Get-ChildItem "$Install\toolchain\bin\*.exe" | ForEach-Object { $_.BaseName })
+$gcc = (Invoke-Proc $mywc @('no_tool', '--version')).Out # what a word that is no tool leads to
+$broken = @(foreach ($word in $words) {
+        $r = Invoke-Proc $mywc @($word, '--version')
+        if ($r.Exit -lt 0 -or $r.Out -eq $gcc -or $r.Err.Contains('mywc:')) { "$word $(Format-Run $r)" }
+    })
+Add-Result 'every tool starts through mywc' ($words.Count -gt 40 -and $broken.Count -eq 0) "$($words.Count) tools; broken: $($broken -join '; ')"
+Set-Source 'info.rc' @'
+#include <windows.h>
+1 VERSIONINFO
+BEGIN
+    BLOCK "StringFileInfo" { BLOCK "040904B0" { VALUE "ProductName", "made with mywc" } }
+    BLOCK "VarFileInfo" { VALUE "Translation", 0x409, 1200 }
+END
+'@
+Set-Source 'part.c' 'int part(void) { return 1; }'
+Set-Source 'tools.mk' @'
+tools.exe: hello.c libpart.a info.o
+	gcc -static hello.c info.o -L. -lpart -o $@
+	@$(MAKE) -s -f tools.mk inner
+libpart.a: part.c
+	$(CC) -c part.c -o part.o
+	ar rcs $@ part.o
+info.o: info.rc
+	windres $< $@
+inner:
+	@echo make called itself
+'@
+function Test-Info([string] $Name, $Build, [string] $Exe) {
+    $file = Join-Path $Work $Exe
+    $product = if (Test-Path $file) { (Get-Item $file).VersionInfo.ProductName }
+    Test-Run $Name (Invoke-Proc $file) 0 @('hello from C')
+    Add-Result "$($Name): the resources are in it" ($Build.Exit -eq 0 -and $product -eq 'made with mywc') "$product; $(Format-Run $Build)"
+}
+$r = Invoke-Proc $mywc @('make', '-f', 'tools.mk')
+Test-Run 'mywc make: with itself, gcc, cc, ar and windres' $r 0 @('make called itself')
+Test-Info 'mywc make' $r 'tools.exe'
+Test-Run 'mywc make: its exit code' (Invoke-Proc $mywc @('make', '-f', 'tools.mk', 'nothing')) 2 @() @('No rule to make target')
+Test-Run 'a tool can read input' (Invoke-Proc $mywc @('c++filt') "_Z3addii`n") 0 @('add(int, int)')
+Test-Info '.rc files next to the code' (Invoke-Proc $mywc @('hello.c', 'info.rc', '-o', 'info')) 'info.exe'
+Test-Run 'run: with an .rc file' (Invoke-Proc $mywc @('run', 'hello.c', 'info.rc')) 0 @('hello from C')
+Test-Run 'an error in an .rc file' (Invoke-Proc $mywc @('hello.c', 'missing.rc', '-o', 'no')) 1 @() @('missing.rc')
+Test-Build 'mywc gcc' $mywc @('gcc', '-static', 'hello.c', '-o', 'by_gcc') 'by_gcc.exe' @('hello from C')
+Test-Build 'mywc g++' $mywc @('g++', '-static', 'hello.cpp', '-o', 'by_gpp') 'by_gpp.exe' @('hello from C++, thread, exception')
+$own = @('hello.exe', 'by_gcc.exe' | Where-Object { Test-HasText (Join-Path $Work $_) 'activeCodePage' })
+Add-Result 'mywc gcc: without the defaults of mywc' ("$own" -eq 'hello.exe') "UTF-8 is on in: $own"
+Test-Run 'any other word is a file' (Invoke-Proc $mywc @('nothing_here')) 1 @() @('nothing_here')
+
 # --- Next to another compiler -----------------------------------------------------
 # One of Windows' programs stands in for all of its tools. tests/test-neighbours.ps1 uses real
 # compilers, which only GitHub's PCs have.
@@ -443,11 +493,15 @@ try {
     Add-Result 'VS Code: a full console while debugging' ($text -eq 'input 1, output 1, errors 1, arguments 2, last two words') "$text; compiler: $(Format-Run $c); gdb: $(Format-Run $r)"
     $run = (Read-Settings 'tasks.json' 'hello.cpp').tasks[1]
     Test-Run 'VS Code: the run task' (Invoke-Proc $mywc $run.args) 0 @('hello from C++')
-    $names = "$((Read-Settings 'c_cpp_properties.json' '').configurations[0].compilerPath) $((Read-Settings 'extensions.json' '').recommendations)"
-    Add-Result 'VS Code: the other files' ($names -eq 'mywc.exe ms-vscode.cpptools') $names
-} catch { Add-Result 'VS Code: the files' $false "$_" }
-# VS Code asks the compiler these two questions for IntelliSense.
-Test-Run 'VS Code: headers and macros' (Invoke-Proc $mywc @('-xc++', '-E', '-dM', '-Wp,-v', 'nul')) 0 @('#define __GNUC__ ', '#define __cplusplus ') @('include')
+    $asked = (Read-Settings 'c_cpp_properties.json' '').configurations[0].compilerPath
+    $right = if ($PackageFamily) { '${env:LOCALAPPDATA}\Packages\' + $PackageFamily + '\LocalCache\My_W_Compilers\app\bin\mywc.exe' } else { 'mywc.exe' }
+    $names = "$asked $((Read-Settings 'extensions.json' '').recommendations)"
+    Add-Result 'VS Code: the other files' ($names -eq "$right ms-vscode.cpptools") $names
+} catch { Add-Result 'VS Code: the files' $false "$_"; $asked = '' }
+# VS Code asks the compiler these two questions for IntelliSense. First it looks for the file.
+$asked = if ($PackageFamily) { $asked.Replace('${env:LOCALAPPDATA}', $appData) } else { $mywc }
+Add-Result 'VS Code: the compiler is a file' ([IO.File]::Exists($asked)) $asked
+Test-Run 'VS Code: headers and macros' (Invoke-Proc $asked @('-xc++', '-E', '-dM', '-Wp,-v', 'nul')) 0 @('#define __GNUC__ ', '#define __cplusplus ') @('include')
 [IO.File]::WriteAllText((Join-Path $settings 'launch.json'), '{}')
 Remove-Item (Join-Path $settings 'tasks.json') -ErrorAction SilentlyContinue
 Test-Run 'init vscode: other settings stay' (Invoke-Proc $mywc @('init', 'vscode')) 1 @() @('launch.json')

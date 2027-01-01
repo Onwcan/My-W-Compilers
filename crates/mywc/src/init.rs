@@ -2,14 +2,15 @@
 //! settings for a project, every other one the settings for single files.
 //!
 //! The files name only the command `mywc`, no folders of this PC. So they stay right after
-//! an update, and they work for everybody who gets the project.
+//! an update, and they work for everybody who gets the project. Only the version from the
+//! Microsoft Store needs a path for one of them (see `editors`).
 
 use std::ffi::OsString;
 use std::io::ErrorKind;
 use std::path::Path;
 
 use crate::args::Result;
-use crate::{doctor, project};
+use crate::{doctor, editors, place, project};
 
 pub const FOLDER: &str = ".vscode";
 const FILES: [(&str, &str); 4] = [
@@ -39,9 +40,10 @@ pub fn init(args: &[OsString]) -> Result<i32> {
             Err(code) => return Ok(code),
         }
     } else {
-        FILES.map(|(name, text)| (name, text.to_string())).into()
+        FILES.map(|(name, text)| (name, editors::in_settings(text))).into()
     };
     write(Path::new(FOLDER), &files)?;
+    place::note_hidden(Path::new(FOLDER));
     let (what, test) = if is_project {
         ("then:", "\n  Terminal > Run Task > mywc: test   build it and run its tests")
     } else {
@@ -66,7 +68,7 @@ pub fn for_project(programs: &[(String, String)]) -> Vec<(&'static str, String)>
         .iter()
         .map(|(name, place)| PROGRAM.replace("@NAME@", name).replace("@PROGRAM@", place))
         .collect();
-    let fill = |text: &str| text.replace("@PROGRAMS@", &entries.join(",\n"));
+    let fill = |text: &str| editors::in_settings(&text.replace("@PROGRAMS@", &entries.join(",\n")));
     PROJECT_FILES.map(|(name, text)| (name, fill(text))).into()
 }
 

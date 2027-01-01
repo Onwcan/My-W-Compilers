@@ -115,6 +115,11 @@ nothing while the code has errors. Ctrl+C ends it.
 
 `mywc gdb main.exe` starts the toolchain's gdb. Build with `-g` first.
 
+The other tools work the same way: `mywc make`, `mywc windres app.rc app.o`, `mywc objdump -d
+main.exe` and so on. They find each other and GCC, also if `gcc` isn't on PATH. `mywc gcc` and
+`mywc g++` start GCC itself, without [our defaults](#the-front-end). A file of yours with such
+a name is `./make`. An icon or version text can go next to the code: `mywc main.c app.rc -o main`.
+
 `mywc notices` writes `THIRD-PARTY-NOTICES.txt`, the license notices to put next to a
 program that you share (see [License](#license)).
 
@@ -239,6 +244,10 @@ CompileFlags:
 
 clangd also has to be allowed to ask our compiler where its headers are. Start it with
 `--query-driver=` and the path of `toolchain\bin\g*.exe` in the folder that `mywc doctor` shows.
+
+In the version for the Microsoft Store, which isn't public yet, Windows lets other programs start
+only `mywc` and not our `gcc`. `mywc doctor` shows the path that editors and `--query-driver=` need
+there. `mywc init vscode` puts it into VS Code's settings without naming your user folder.
 
 ## Features
 

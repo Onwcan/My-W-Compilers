@@ -6,7 +6,7 @@ use std::process::Command;
 use crate::toolchain::Toolchain;
 use crate::update::REPOSITORY;
 use crate::win::{self, DevDrive, SmartAppControl};
-use crate::{cache, certificates, place, run, sign, tools, update};
+use crate::{cache, certificates, editors, place, run, sign, tools, update};
 
 /// The commands that the installer can put on PATH too. It checks the same ones.
 const COMMANDS: [&str; 4] = ["gcc", "g++", "gdb", "make"];
@@ -242,6 +242,14 @@ fn check_path(report: &mut Report, toolchain: Option<&Toolchain>) {
             ));
         }
         (None, _) => {}
+    }
+    if let Some(compiler) = editors::compiler() {
+        report.note(&format!(
+            "Windows lets other programs start only mywc of this version, not gcc or make. In a\n     \
+             terminal, type mywc in front of them: mywc make. An editor that asks for a compiler\n     \
+             can use this one: {}",
+            compiler.display()
+        ));
     }
     let foreign = |file: &str| -> Vec<PathBuf> {
         let ours = toolchain.map(Toolchain::bin);

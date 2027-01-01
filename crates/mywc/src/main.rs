@@ -4,6 +4,7 @@ mod args;
 mod cache;
 mod certificates;
 mod doctor;
+mod editors;
 mod explain;
 mod init;
 mod json;
@@ -38,6 +39,8 @@ Build and run C and C++ programs with GCC.
   mywc watch main.c             the same after every change, until Ctrl+C
   mywcpp main.cpp -o main       the same commands for C++
   mywc gdb main.exe             find bugs with gdb; build with -g first
+  mywc make                     run make, or any other tool: windres, ar, objdump, gcov, ...
+  mywc gcc main.c -o main       GCC itself, without the defaults of mywc
   mywc init vscode              set up this folder for VS Code
   mywc doctor                   check the setup and explain problems
   mywc cache clean              delete the programs that run has kept
@@ -85,6 +88,7 @@ fn main() {
         win::leave_ctrl_c_to_program();
         win::tell_installer_that_we_run();
     }
+    editors::refresh();
     let code = dispatch(command_language(), args).unwrap_or_else(|message| {
         eprintln!("mywc: {message}");
         1
@@ -164,7 +168,12 @@ fn dispatch(command: Language, mut args: Vec<OsString>) -> Result<i32> {
         Some("notices") => notices::notices(args.len() - 1),
         Some("sign") => sign::command(&args[1..]),
         Some("update") => update::update(&args[1..]),
-        _ => {
+        first => {
+            if let (Some(name), Ok(toolchain)) = (first, Toolchain::find()) {
+                if toolchain.has_tool(name) {
+                    return toolchain.run_tool(name, &args[1..]);
+                }
+            }
             let code = compile(command, args)?;
             update::notice();
             Ok(code)
@@ -199,6 +208,7 @@ fn compile(command: Language, args: Vec<OsString>) -> Result<i32> {
     gcc.extend(args::library(language, &seen).map(OsString::from));
     let code = toolchain.compile(language, &gcc)?;
     let Some(program) = args::output(&seen).filter(|_| code == 0) else { return Ok(code) };
+    place::note_hidden(&program);
     if args::shared_runtime(&own, &seen) {
         for name in toolchain.copy_runtime(&program)? {
             eprintln!("mywc: copied {name} next to {}", program.display());

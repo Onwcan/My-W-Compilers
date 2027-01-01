@@ -55,7 +55,7 @@ pub fn root() -> Result<PathBuf> {
 
 /// Windows deletes the own folder of a package together with the package, so nothing stays
 /// behind.
-fn home_in(local: PathBuf, package: Option<String>) -> PathBuf {
+pub fn home_in(local: PathBuf, package: Option<String>) -> PathBuf {
     let base = match package {
         Some(name) => local.join("Packages").join(name).join("LocalCache"),
         None => local,

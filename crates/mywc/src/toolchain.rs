@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 use crate::args::{Language, LinkFiles, Result};
-use crate::{explain, pe, place, start, win};
+use crate::{args, explain, pe, place, start, win};
 
 const TARGET: &str = "x86_64-w64-mingw32";
 
@@ -89,14 +89,54 @@ impl Toolchain {
         })
     }
 
+    /// PATH for programs that look for our tools by their names, ours first.
+    fn path(&self) -> OsString {
+        let old = std::env::var_os("PATH").unwrap_or_default();
+        let folders = std::iter::once(self.bin()).chain(std::env::split_paths(&old));
+        std::env::join_paths(folders).unwrap_or(old)
+    }
+
+    /// Whether the toolchain has a program of this name, such as "make". A name with a dot or a
+    /// slash is always a file of the user.
+    pub fn has_tool(&self, name: &str) -> bool {
+        let plain = |c: char| c.is_ascii_lowercase() || c.is_ascii_digit() || "+-_".contains(c);
+        !name.starts_with('-')
+            && name.chars().all(plain)
+            && self.bin().join(format!("{name}.exe")).is_file()
+    }
+
+    /// Runs a program of the toolchain with the user's own command line and returns its exit
+    /// code. It starts by its name alone, as in a terminal: make passes its own path on to
+    /// makefiles, and many of them can't handle a space in it.
+    pub fn run_tool(&self, name: &str, args: &[OsString]) -> Result<i32> {
+        if let Some(reason) = place::endless_temp() {
+            return Err(reason);
+        }
+        let mut command = Command::new(name);
+        command.args(args).env("PATH", self.path());
+        // It starts the user's program, as gdb does.
+        let start = if name == "gdbserver" { start::run_outside } else { start::run };
+        let console = win::Utf8Console::new();
+        let ended = start(&mut command, true, start::Output::Shown);
+        drop(console);
+        let tool = self.bin().join(format!("{name}.exe"));
+        Ok(ended.map_err(|e| cant_start(&tool, &e))?.code)
+    }
+
     /// Runs the compiler on the user's console and returns its exit code.
     pub fn compile(&self, language: Language, args: &[OsString]) -> Result<i32> {
         if let Some(reason) = place::endless_temp() {
             return Err(reason);
         }
         let compiler = self.compiler(language);
+        let mut command = Command::new(&compiler);
+        command.args(args);
+        // gcc gives these files to windres, which looks for a gcc on PATH to read them.
+        if args::has_resources(args) {
+            command.env("PATH", self.path());
+        }
         let console = win::Utf8Console::new();
-        let ended = start::run(Command::new(&compiler).args(args), true, start::Output::Shown);
+        let ended = start::run(&mut command, true, start::Output::Shown);
         drop(console);
         let code = ended.map_err(|e| cant_start(&compiler, &e))?.code;
         if code != 0 {

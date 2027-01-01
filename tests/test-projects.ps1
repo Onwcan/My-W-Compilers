@@ -214,6 +214,12 @@ Add-Result 'a refused run changes nothing' ((Get-State 'first') -ceq $before) (@
 $main = 'CMakeFiles/my_app.dir/src/main.cpp.obj'
 Edit-File 'my app\src\main.cpp' 'int main' "// changed`nint main"
 Test-Mywc 'a changed file: only that one' 'my app' @('build') 0 @($main, '[2/2]')
+# An editor reads how the files are compiled, and asks the compiler that is named there for its
+# headers. In the Store version, others can't start gcc.
+$commands = @([IO.File]::ReadAllText("$Work\my app\out\mywc\debug\compile_commands.json") | ConvertFrom-Json | ForEach-Object { $_ })
+$named = @($commands | ForEach-Object { if ($_.command -match '^"([^"]+)"|^(\S+)') { "$($Matches[1])$($Matches[2])" } } | Select-Object -Unique)
+$text = if ($named.Count -eq 1 -and [IO.File]::Exists($named[0])) { & $named[0] -xc++ -E -dM nul }
+Add-Result 'editors can start the compiler of a project' ($commands.Count -gt 2 -and "$text".Contains('#define __cplusplus ')) "$($commands.Count) files, compiler: $($named -join ', ')"
 Edit-File 'my app\src\greeting.hpp' '#pragma once' "#pragma once`n// changed"
 Test-Mywc 'a changed header: everything that uses it' 'my app' @('build') 0 @($main, 'src/greeting.cpp.obj', 'tests/greeting_test.cpp.obj', '[6/6]')
 Edit-File 'my app\src\greeting.cpp' 'Hello' 'Hi'

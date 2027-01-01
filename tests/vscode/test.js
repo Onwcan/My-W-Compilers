@@ -97,20 +97,8 @@ async function header(name, include) {
     return files.find((f) => f.toLowerCase().startsWith(process.env.MYWC_TOOLCHAIN.toLowerCase()));
 }
 
-async function finds(name, include) {
-    const settings = '.vscode/c_cpp_properties.json';
-    try {
-        return await until(`<${include}> in the toolchain`, 90, () => header(name, include));
-    } catch (error) {
-        // Says whether only the way to name the compiler is wrong.
-        const gcc = path.join(process.env.MYWC_TOOLCHAIN, 'bin', 'gcc.exe');
-        const own = read(settings);
-        fs.writeFileSync(file(settings), own.replace('"mywc.exe"', JSON.stringify(gcc)));
-        const found = await until('', 45, () => header(name, include)).catch(() => 'nothing');
-        fs.writeFileSync(file(settings), own);
-        throw new Error(`${error.message}; with the full path of gcc.exe: ${found}`);
-    }
-}
+const finds = (name, include) =>
+    until(`<${include}> in the toolchain`, 90, () => header(name, include));
 
 /** Opens a file and puts a breakpoint into its line that ends with `text`. */
 async function breakpoint(name, text) {

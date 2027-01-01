@@ -7,7 +7,7 @@ use std::io::{self, ErrorKind, Write as _};
 use std::path::{Path, PathBuf};
 
 use crate::args::{Language, Result};
-use crate::{init, project};
+use crate::{init, place, project};
 
 /// Names of files below the project's folder, with their texts.
 type Files = &'static [(&'static str, &'static str)];
@@ -197,6 +197,7 @@ pub fn new(command: Language, args: &[OsString]) -> Result<i32> {
          cd {shown}\n  mywc run      build it and start it\n  mywc test     build it and test it",
         template.about
     );
+    place::note_hidden(folder);
     if vscode {
         println!("\nFor VS Code, open the folder {name}. F5 builds and debugs the program.");
         init::explain_path();

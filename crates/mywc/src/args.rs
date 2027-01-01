@@ -202,6 +202,12 @@ pub fn is_source(path: &OsStr) -> bool {
     is_cpp_source(path) || matches!(extension(path), "c" | "i" | "s" | "S" | "sx")
 }
 
+/// Whether an input file describes resources, such as the program's icon.
+pub fn has_resources(args: &[OsString]) -> bool {
+    let args = expand_files(args);
+    input_positions(&args).iter().any(|&i| extension(&args[i]).eq_ignore_ascii_case("rc"))
+}
+
 /// `mywc` also builds C++: it needs g++ then, so that the C++ library gets linked.
 /// `args` have their @files expanded.
 pub fn language(command: Language, args: &[OsString]) -> Language {

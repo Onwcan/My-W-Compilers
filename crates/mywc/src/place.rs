@@ -158,6 +158,36 @@ pub fn cant_build_in(folder: &Path) -> Option<String> {
     })
 }
 
+/// For the version from the Microsoft Store: Windows hides what it makes directly in the two
+/// folders for data of programs, but not what it makes in folders below them.
+pub fn note_hidden(made: &Path) {
+    if win::package_family().is_none() {
+        return;
+    }
+    let folders =
+        ["LOCALAPPDATA", "APPDATA"].map(|name| std::env::var_os(name).unwrap_or_default());
+    if let Some(folder) = hidden_in(made, &folders.map(PathBuf::from)) {
+        eprintln!(
+            "mywc: other programs can't see {}. Windows hides what the version of mywc from the \
+             Microsoft Store makes directly in this folder:\n  {}\nA folder below it works, and \
+             so does every other place.",
+            made.display(),
+            folder.display()
+        );
+    }
+}
+
+/// The one of these folders that `made` is directly in.
+fn hidden_in<'a>(made: &Path, folders: &'a [PathBuf]) -> Option<&'a PathBuf> {
+    let normal = |path: &Path| {
+        let text = path.to_string_lossy().replace('/', "\\").to_lowercase();
+        text.trim_end_matches('\\').to_string()
+    };
+    let made = std::path::absolute(made).ok()?;
+    let parent = normal(made.parent()?);
+    folders.iter().find(|folder| !parent.is_empty() && normal(folder) == parent)
+}
+
 /// `\\server\share\a\b` -> `\\server\share` and `a\b`. Nothing for a path with a drive letter.
 fn split_share(path: &str) -> Option<(String, String)> {
     let path = path.replace('/', "\\");
@@ -187,6 +217,17 @@ mod tests {
         assert!(text.contains("net use Z: \"\\\\pc\\my files\"\n") && text.ends_with(r"Z:\app"));
         assert!(cant_build_in(Path::new(r"C:\a;b\app")).unwrap().contains(r"C:\a;b\app"));
         assert_eq!(cant_build_in(Path::new(r"C:\C# $1 (2) & 50%\app")), None);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn only_directly_in_the_folders_for_data() {
+        let folders = [PathBuf::from(r"C:\Users\a b\AppData\Local"), PathBuf::new()];
+        let hidden = |path: &str| hidden_in(Path::new(path), &folders).is_some();
+        assert!(hidden(r"c:\users\A B\appdata\local\x.exe"));
+        assert!(hidden("C:/Users/a b/AppData/Local/new"));
+        assert!(!hidden(r"C:\Users\a b\AppData\Local\Temp\x.exe"));
+        assert!(!hidden(r"C:\Users\a b\AppData\x.exe") && !hidden("x.exe") && !hidden(r"C:\"));
     }
 
     #[test]

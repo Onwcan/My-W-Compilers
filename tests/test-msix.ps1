@@ -150,16 +150,22 @@ set_tests_properties(outside PROPERTIES PASS_REGULAR_EXPRESSION "package: none")
             Add-Result "others see the files in $where" ($hidden.Count -eq 0) "not there: $($hidden -join ', ') ### $text"
             Remove-Item $folder -Recurse -Force
         }
-        # Not in a folder of its own, but directly there. Windows may hide such files. Only shown.
+        # Not in a folder of its own, but directly there. Windows hides such files, and mywc says so.
         foreach ($folder in $local, $env:APPDATA) {
             $file2 = "$folder\mywc-msix-direct.exe"
-            $null = Get-Text { & $alias package.c -o $file2 }
-            Add-Result "only shown: a file directly in $folder" $true "others see it: $(Test-Path $file2)"
+            $text = Get-Text { & $alias package.c -o $file2 }
+            $seen = Test-Path $file2
+            Add-Result "a file directly in $($folder): mywc tells if others can't see it" ($LASTEXITCODE -eq 0 -and $seen -ne ($text -match "other programs can't see")) "others see it: $seen; $text"
             Remove-Item $file2 -ErrorAction SilentlyContinue
         }
 
+        # Editors start the compiler through a link that leads to the package.
+        $link = "$local\Packages\$($app.PackageFamilyName)\LocalCache\My_W_Compilers\app"
+        $compiler = "$link\bin\mywc.exe"
+        $text = Get-Text { & $compiler -xc++ -E -v -dM nul }
+        Add-Result 'editors can start the compiler' ([IO.File]::Exists($compiler) -and $LASTEXITCODE -eq 0 -and $text -match '__cplusplus') "$compiler, exit $LASTEXITCODE"
         $text = Get-Text { & $alias doctor }
-        Add-Result 'doctor' ($text -match 'mywc is on PATH' -and $text -match 'GCC \S+ works') $text
+        Add-Result 'doctor' ($text -match 'mywc is on PATH' -and $text -match 'GCC \S+ works' -and $text.Contains($compiler)) $text
     } finally {
         Pop-Location
         Remove-Item $file -ErrorAction SilentlyContinue
@@ -175,10 +181,20 @@ set_tests_properties(outside PROPERTIES PASS_REGULAR_EXPRESSION "package: none")
     powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File "$PSScriptRoot\test-projects.ps1" $options | Out-Host
     Add-Result 'all tests of projects' ($LASTEXITCODE -eq 0) "exit $LASTEXITCODE"
     if ($VSCode) {
-        $options = @('-Commands', (Split-Path $alias), '-Toolchain', "$($app.InstallLocation)\toolchain", '-Work', "$Work\vscode", '-Package')
+        $options = @('-Commands', (Split-Path $alias), '-Toolchain', "$($app.InstallLocation)\toolchain", '-Work', "$Work\vscode")
         if ($Summary) { $options += '-Summary', $Summary }
         powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File "$PSScriptRoot\test-vscode.ps1" $options | Out-Host
         Add-Result 'VS Code' ($LASTEXITCODE -eq 0) "exit $LASTEXITCODE"
+    }
+    # Settings > Apps > Reset deletes the app's folder. The link in it leads to the package, which
+    # has to stay as it is.
+    if (Get-Command Reset-AppxPackage -ErrorAction SilentlyContinue) {
+        $before = @(Get-ChildItem $app.InstallLocation -Recurse -File).Count
+        $app | Reset-AppxPackage
+        $after = @(Get-ChildItem $app.InstallLocation -Recurse -File).Count
+        $gone = -not (Test-Path $link)
+        $text = Get-Text { & $alias run "$Work\package.c" }
+        Add-Result 'reset: only the link goes, and it comes back' ($gone -and $before -eq $after -and $text -match 'package: none' -and [IO.File]::Exists($compiler)) "link gone: $gone; $before files, then $after; $text"
     }
 } catch {
     Add-Result 'the test itself' $false "$_"

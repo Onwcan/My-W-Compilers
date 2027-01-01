@@ -3,6 +3,7 @@
 use std::path::Path;
 
 use crate::args::Result;
+use crate::place;
 use crate::toolchain::Toolchain;
 
 const SOURCE: &str = "NOTICES-for-your-programs.txt";
@@ -14,6 +15,7 @@ pub fn notices(arguments: usize) -> Result<i32> {
     }
     let source = Toolchain::find()?.root.with_file_name(SOURCE);
     write(&source, Path::new(TARGET))?;
+    place::note_hidden(Path::new(TARGET));
     println!(
         "{TARGET} is in this folder now. Put it next to your program when you share it:\n\
          every program contains small parts of mingw-w64, and their licenses ask for that."

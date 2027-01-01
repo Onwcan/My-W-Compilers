@@ -14,16 +14,11 @@
 
 .PARAMETER Toolchain
   The toolchain folder of this mywc.
-
-.PARAMETER Package
-  For the Store package. IntelliSense is only reported there: VS Code can't look up the Store's
-  commands, and Windows doesn't let it start the package's gcc.
 #>
 param(
     [Parameter(Mandatory = $true)] [string] $Commands,
     [Parameter(Mandatory = $true)] [string] $Toolchain,
     [Parameter(Mandatory = $true)] [string] $Work,
-    [switch] $Package,
     [string] $Summary = $env:GITHUB_STEP_SUMMARY
 )
 
@@ -102,9 +97,8 @@ $left = @(Get-Process gdb, mywc, debug, forever, hello, cmake, ninja -ErrorActio
 $all += [pscustomobject]@{ name = 'no program is left running'; pass = $left.Count -eq 0; ms = 0; detail = "$($left | ForEach-Object { $_.Name })" }
 
 $failed = 0
-$notes = 0
 $rows = foreach ($r in $all) {
-    $word = if ($r.pass) { 'PASS' } elseif ($Package -and $r.name -like '*IntelliSense*') { $notes++; 'note' } else { $failed++; 'FAIL' }
+    $word = if ($r.pass) { 'PASS' } else { $failed++; 'FAIL' }
     $detail = "$($r.detail)" -replace '\s+', ' '
     Write-Host "[$word] $($r.name): $detail ($($r.ms) ms)"
     "| $($r.name) | $(if ($word -eq 'FAIL') { '**FAIL**' } else { $word.ToLowerInvariant() }) | $($detail -replace '\|', '\|') |"
@@ -114,7 +108,7 @@ if (@($all | Where-Object { -not $_.pass }).Count) {
         Where-Object { $_.Length -and ($_.Name -match 'C_C\+\+|cpptools|C-C' -or $_.Name -eq 'exthost.log') } |
         ForEach-Object { Write-Host "`n--- $($_.Name)"; Get-Content $_.FullName -Tail 60 -Encoding UTF8 | Out-Host }
 }
-$total = "$($all.Count - $failed - $notes) of $($all.Count) tests with VS Code passed$(if ($notes) { ", $notes don't work yet" })"
+$total = "$($all.Count - $failed) of $($all.Count) tests with VS Code passed"
 Write-Host "`n$total"
 if ($Summary) {
     [IO.File]::AppendAllText($Summary, (@("### $total", '', '| Test | Result | Detail |', '|---|---|---|') + $rows -join "`n") + "`n")

@@ -29,7 +29,10 @@ const RRF_RT_REG_DWORD: u32 = 0x10;
 const CP_UTF8: u32 = 65001;
 const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
 const FILE_FLAG_BACKUP_SEMANTICS: u32 = 0x0200_0000; // needed to open a folder
+const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x0020_0000; // the link, not what it leads to
 const FSCTL_QUERY_PERSISTENT_VOLUME_STATE: u32 = 0x9_023C;
+const FSCTL_SET_REPARSE_POINT: u32 = 0x9_00A4;
+const IO_REPARSE_TAG_MOUNT_POINT: u32 = 0xA000_0003;
 const DEV_VOLUME: u32 = 0x2000;
 const TRUSTED_VOLUME: u32 = 0x4000;
 const JOB_EXTENDED_LIMITS: i32 = 9;
@@ -144,9 +147,9 @@ extern "system" {
     fn DeviceIoControl(
         device: *mut c_void,
         code: u32,
-        input: *const VolumeState,
+        input: *const c_void,
         input_size: u32,
-        output: *mut VolumeState,
+        output: *mut c_void,
         output_size: u32,
         returned: *mut u32,
         overlapped: *mut c_void,
@@ -399,6 +402,20 @@ fn environment(command: &Command) -> Vec<u16> {
     block
 }
 
+/// The file of a command's program. One without a folder is on the PATH that the command gets, as
+/// the standard library does it too.
+fn find_program(command: &Command) -> PathBuf {
+    let program = Path::new(command.get_program());
+    let path = command.get_envs().find(|(name, _)| name.eq_ignore_ascii_case("PATH"));
+    let folders = path.and_then(|(_, value)| value).filter(|_| program.components().count() == 1);
+    folders
+        .into_iter()
+        .flat_map(std::env::split_paths)
+        .map(|folder| folder.join(program).with_extension("exe"))
+        .find(|file| file.is_file())
+        .unwrap_or_else(|| program.into())
+}
+
 /// Runs a tool until it ends. It and everything that it starts is a part of our package, so that
 /// it can start gcc. The standard library can't do that yet (rust-lang/rust#114854).
 pub fn run_in_package(command: &Command, input: bool, output: Output) -> io::Result<Ended> {
@@ -429,7 +446,7 @@ pub fn run_in_package(command: &Command, input: bool, output: Output) -> io::Res
     }
     line.push(0);
     let text = |text: &OsStr| text.encode_wide().chain([0]).collect::<Vec<u16>>();
-    let program = text(command.get_program());
+    let program = text(find_program(command).as_os_str());
     let folder = command.get_current_dir().map(|folder| text(folder.as_os_str()));
     let environment = environment(command);
 
@@ -520,6 +537,53 @@ pub fn run_in_package(command: &Command, input: bool, output: Output) -> io::Res
         return Err(io::Error::last_os_error());
     }
     Ok(Ended { code: code as i32, output: output?, messages: messages? })
+}
+
+/// Makes a folder that leads to another one. This kind of link, a junction, needs no special
+/// rights, and the standard library can't make it yet (rust-lang/rust#121709).
+pub fn link_folder(link: &Path, target: &Path) -> io::Result<()> {
+    let shown: Vec<u16> = target.as_os_str().encode_wide().collect();
+    let real: Vec<u16> = r"\??\".encode_utf16().chain(shown.iter().copied()).collect();
+    let size = |letters: usize| u16::try_from(letters * 2).map_err(io::Error::other);
+    let (real_size, shown_size) = (size(real.len())?, size(shown.len())?);
+    // REPARSE_DATA_BUFFER: the kind, how much follows after the next number, and where the two
+    // texts are. Both end with a zero, which their sizes don't count.
+    let mut data =
+        vec![IO_REPARSE_TAG_MOUNT_POINT as u16, (IO_REPARSE_TAG_MOUNT_POINT >> 16) as u16];
+    data.extend([size(4 + real.len() + 1 + shown.len() + 1)?, 0]);
+    data.extend([0, real_size, real_size + 2, shown_size]);
+    data.extend(real.into_iter().chain([0]).chain(shown).chain([0]));
+
+    std::fs::create_dir(link)?;
+    let made = std::fs::OpenOptions::new()
+        .write(true)
+        .custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT)
+        .open(link)
+        .and_then(|folder| {
+            let mut returned = 0;
+            // SAFETY: `folder` stays open, and `data` has the size that the call names.
+            let ok = unsafe {
+                DeviceIoControl(
+                    folder.as_raw_handle(),
+                    FSCTL_SET_REPARSE_POINT,
+                    data.as_ptr().cast(),
+                    (data.len() * 2) as u32,
+                    std::ptr::null_mut(),
+                    0,
+                    &mut returned,
+                    std::ptr::null_mut(),
+                )
+            };
+            if ok == 0 {
+                Err(io::Error::last_os_error())
+            } else {
+                Ok(())
+            }
+        });
+    if made.is_err() {
+        let _ = std::fs::remove_dir(link);
+    }
+    made
 }
 
 /// Marks a file as coming from the internet, as browsers do, so that Windows treats it like
@@ -641,9 +705,9 @@ pub fn dev_drive(folder: &Path) -> DevDrive {
         DeviceIoControl(
             handle.as_raw_handle(),
             FSCTL_QUERY_PERSISTENT_VOLUME_STATE,
-            &question,
+            (&raw const question).cast(),
             size,
-            &mut answer,
+            (&raw mut answer).cast(),
             size,
             &mut returned,
             std::ptr::null_mut(),
@@ -659,6 +723,21 @@ pub fn dev_drive(folder: &Path) -> DevDrive {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_program_is_on_the_path_of_its_command() {
+        let folder = std::env::temp_dir().join(format!("mywc-test-find-{}", std::process::id()));
+        let tool = folder.join("a b").join("c++filt.exe");
+        std::fs::create_dir_all(folder.join("a b")).unwrap();
+        std::fs::write(&tool, "").unwrap();
+        let path = std::env::join_paths([&folder, &folder.join("a b")]).unwrap();
+        let found = |name: &str| find_program(Command::new(name).env("Path", &path));
+        assert_eq!(found("c++filt"), tool);
+        assert_eq!(found("other"), Path::new("other"));
+        assert_eq!(found(r"x\c++filt"), Path::new(r"x\c++filt"));
+        assert_eq!(find_program(&Command::new("c++filt")), Path::new("c++filt"));
+        std::fs::remove_dir_all(&folder).unwrap();
+    }
 
     #[test]
     fn structures_have_the_size_that_windows_expects() {

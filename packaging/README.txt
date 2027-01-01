@@ -29,6 +29,7 @@ Use
      mywcpp main.cpp -o main    the same for C++
      mywc watch main.c          build and run again after every change
      mywc gdb main.exe          find bugs with gdb; build with -g first
+     mywc make                  run make, or any other tool: windres, ar, objdump, ...
      mywc init vscode           set up a project folder for VS Code
      mywc notices               write the license notices to share with a program
      mywc sign on               sign what you build with your own certificate, if you have one

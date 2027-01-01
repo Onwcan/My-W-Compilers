@@ -18,7 +18,7 @@ use crate::json::Json;
 use crate::start::{self, Output};
 use crate::toolchain::Toolchain;
 use crate::tools::{self, Tools};
-use crate::{explain, new, pe, place, run, sign, win};
+use crate::{editors, explain, new, pe, place, run, sign, win};
 
 /// Everything that is built, below the project's folder. No other tool uses this name:
 /// Visual Studio, for example, puts its own files into out/build.
@@ -364,6 +364,23 @@ impl Project {
     /// Makes the build folder ready: CMake runs if something changed that matters for it.
     /// Returns an exit code if that failed.
     fn set_up(&self) -> Result<Option<i32>> {
+        let failed = self.set_up_folder()?;
+        self.help_editors();
+        Ok(failed)
+    }
+
+    /// CMake writes down how it compiles each file, and editors ask that compiler for its headers.
+    fn help_editors(&self) {
+        let Some(compiler) = editors::compiler() else { return };
+        let list = self.folder.join("compile_commands.json");
+        let Ok(old) = fs::read_to_string(&list) else { return };
+        let new = editors::name_compiler(&old, &self.toolchain.bin(), &compiler);
+        if new != old {
+            let _ = fs::write(&list, new);
+        }
+    }
+
+    fn set_up_folder(&self) -> Result<Option<i32>> {
         let folder = &self.folder;
         let failed = |e: std::io::Error| format!("can't write to {}: {e}", folder.display());
         let stamp = folder.join(STAMP);
@@ -429,6 +446,7 @@ impl Project {
         );
 
         eprintln!("mywc: setting up {} with CMake", self.shown_folder());
+        place::note_hidden(&self.source.join("out"));
         let code = self.show(cmake, !self.request.verbose)?;
         if code != 0 {
             self.toolchain.explain_failure();
