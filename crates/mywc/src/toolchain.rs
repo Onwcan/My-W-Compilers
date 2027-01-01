@@ -259,7 +259,7 @@ mod tests {
 
     #[test]
     fn words_that_are_tools() {
-        let install = std::env::temp_dir().join(format!("mywc-test-tools-{}", std::process::id()));
+        let install = std::env::temp_dir().join(format!("mywc-test-words-{}", std::process::id()));
         let root = install.join("toolchain");
         std::fs::create_dir_all(root.join("bin")).unwrap();
         for name in ["make.exe", "c++.exe", "ld.bfd.exe", "x86_64-gcc-16.2.0.exe", "-c.exe"] {
