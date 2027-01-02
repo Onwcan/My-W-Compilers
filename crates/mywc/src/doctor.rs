@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use crate::toolchain::Toolchain;
-use crate::update::REPOSITORY;
+use crate::update::{REPOSITORY, STORE_PAGE};
 use crate::win::{self, DevDrive, SmartAppControl};
 use crate::{cache, certificates, editors, place, run, sign, tools, update};
 
@@ -155,9 +155,11 @@ fn check_toolchain(report: &mut Report) -> Option<Toolchain> {
                      report it: https://github.com/{REPOSITORY}/issues"
                 )
             } else {
-                "This preview isn't signed yet, so it works reliably only where Smart App\n     \
-                 Control is off."
-                    .to_string()
+                format!(
+                    "The files of the installer and the zip aren't signed, so they work reliably only\n     \
+                     where Smart App Control is off. The version in the Microsoft Store is signed:\n     \
+                     {STORE_PAGE}"
+                )
             }
         )),
         Ok(v) if v.status.success() => report.ok(&format!(

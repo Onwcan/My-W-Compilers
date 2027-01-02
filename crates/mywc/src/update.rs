@@ -14,6 +14,8 @@ use crate::json::Json;
 use crate::{cache, sha256, win};
 
 pub const REPOSITORY: &str = "Onwcan/My-W-Compilers";
+/// The signed version, for PCs where Smart App Control is on.
+pub const STORE_PAGE: &str = "https://apps.microsoft.com/detail/9NZC81PBCH2B";
 const DAY: Duration = Duration::from_secs(24 * 3600);
 
 /// Empty. Its time says when mywc asked for the last time.
@@ -302,7 +304,8 @@ fn install(downloads: &Path) -> Result<i32> {
         if e.raw_os_error() == Some(win::ERROR_BLOCKED) {
             return Err(format!(
                 "Smart App Control blocked the installer of version {version}, because it isn't \
-                 signed yet. Nothing was changed, and this version still works"
+                 signed. Nothing was changed, and this version still works. The version in the \
+                 Microsoft Store is signed: {STORE_PAGE}"
             ));
         }
         return Err(format!("can't start the installer: {e}"));

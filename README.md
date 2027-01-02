@@ -8,9 +8,9 @@ Easy GCC and G++ for Windows 11: one-step install, gcc-like commands, and every
 security feature left on.
 
 > [!NOTE]
-> **Early development.** v0.3 is a preview for early testers. Its files aren't signed yet, so
-> it works reliably only on PCs where Smart App Control is already off. See
-> [Try the preview](#try-the-preview).
+> **v1.0 is on its way to the Microsoft Store.** Until its page opens, the newest version is the
+> preview v0.3 on the [Releases page](https://github.com/Onwcan/My-W-Compilers/releases). That one
+> isn't signed, so it works reliably only on PCs where Smart App Control is already off.
 
 My_W_Compilers is not a new compiler. It packages a Windows build of GCC
 (MinGW-w64 with the UCRT runtime), built from source in CI, and adds two small
@@ -62,7 +62,42 @@ Compiling GCC on Linux is faster, and that is the only reason we do it. The resu
 contains no Linux programs and no files or folders from the build machine; the tests
 check this too. If you want to build the toolchain yourself, you can do it on Windows.
 
-## Try the preview
+## Install
+
+There are two versions with the same compiler. Neither needs an administrator.
+
+| | Microsoft Store | Installer or zip |
+|---|---|---|
+| Signed | yes, by Microsoft | no |
+| With Smart App Control on | works | Windows blocks parts of it |
+| Commands | `mywc` and `mywcpp`; the other tools as `mywc gcc`, `mywc make` and so on | the same, and `gcc`, `g++`, `gdb` and `make` on PATH if you want |
+| For build tools that start `gcc` themselves | no, Windows doesn't allow that | yes |
+| Updates | by the Store | `mywc update` |
+
+If you aren't sure, take the one from the Store. `mywc doctor` shows whether Smart App Control is
+on. Programs that you build aren't signed in either version; see
+[Security and signing](#security-and-signing).
+
+### From the Microsoft Store
+
+Open [My_W_Compilers in the Microsoft Store](https://apps.microsoft.com/detail/9NZC81PBCH2B), or
+run this:
+
+```powershell
+winget install --id 9NZC81PBCH2B --source msstore
+```
+
+Then open a new terminal and run `mywc doctor`. If you had the installer's version, uninstall that
+one first.
+
+Windows sets two more limits for apps from the Store:
+
+- Other programs can't load DLLs from the app. So add `-static` if you build C++ with the plain
+  `mywc g++`. `mywcpp` needs nothing.
+- Files that the app makes directly in `%LOCALAPPDATA%` or `%APPDATA%` are hidden from other programs.
+  Folders below them are fine. `mywc` says so when it happens.
+
+### With the installer
 
 1. Download `My_W_Compilers-<version>-x64-setup.exe` from the
    [Releases page](https://github.com/Onwcan/My-W-Compilers/releases). To check the
@@ -72,7 +107,7 @@ check this too. If you want to build the toolchain yourself, you can do it on Wi
    Get-FileHash .\My_W_Compilers-*-x64-setup.exe
    ```
 
-2. Start it. It installs for your user only and needs no administrator, and puts `mywc` and
+2. Start it. It installs for your user only, and puts `mywc` and
    `mywcpp` on PATH (and `gcc`, `g++`, `gdb` and `make`, if you want). You can uninstall it in
    Windows' settings.
 3. Open a new terminal and run `mywc doctor`.
@@ -90,8 +125,8 @@ Windows SmartScreen warns about new programs that aren't signed, so it can ask b
 installer starts. The checksum shows whether your file is the one from our release.
 
 Smart App Control blocks unsigned programs, and nobody can predict which ones. Please don't
-turn it off just to try this preview: it protects the whole PC, and a signed version is
-planned.
+turn it off for the installer or the zip: it protects the whole PC, and the version from the
+Store works with it.
 
 ## Usage
 
@@ -148,7 +183,7 @@ Cancel is fine when only your own PC connects to it. `mywc` never changes the fi
 
 ### Projects
 
-New in v0.3. For programs with several files, `mywc` uses [CMake](https://cmake.org) and
+For programs with several files, `mywc` uses [CMake](https://cmake.org) and
 [Ninja](https://ninja-build.org):
 
 ```powershell
@@ -205,6 +240,8 @@ Once a day, `mywc` asks GitHub whether there is a new version, and tells you in 
 installs nothing by itself and sends nothing about you or your programs. `mywc update off`
 turns this off, and so does a checkbox in the installer. [PRIVACY.md](PRIVACY.md) has the
 details.
+
+The version from the Microsoft Store does none of this, because the Store updates it.
 
 ### Signing your programs
 
@@ -263,22 +300,22 @@ CompileFlags:
 clangd also has to be allowed to ask our compiler where its headers are. Start it with
 `--query-driver=` and the path of `toolchain\bin\g*.exe` in the folder that `mywc doctor` shows.
 
-In the version for the Microsoft Store, which isn't public yet, Windows lets other programs start
-only `mywc` and not our `gcc`. `mywc doctor` shows the path that editors and `--query-driver=` need
-there. `mywc init vscode` puts it into VS Code's settings without naming your user folder.
+Windows lets other programs start only the `mywc` of the Store version and not its `gcc`. `mywc
+doctor` shows the path that editors and `--query-driver=` need there. `mywc init vscode` puts it
+into VS Code's settings without naming your user folder.
 
 ## Features
 
-- An installer or a zip, without admin rights.
+- From the Microsoft Store, or as an installer or a zip, without admin rights.
 - Programs link the runtime statically, so they run on other PCs without extra DLLs.
 - UTF-8 throughout: console output, and file names and paths with any letters.
 - A 256 MB stack in every build.
 - C23 and C++20 by default. With `-std=c++23` also `std::println` and stack traces, and
   `import std` if you add `-fmodules --compile-std-module`.
-- Always the latest stable GCC, updated with `mywc update`.
+- Always the latest stable GCC, updated by the Store or with `mywc update`.
 - Works in PowerShell, Windows Terminal, cmd, Git Bash and VS Code.
 
-Planned: signed files and winget (v1.0), and safety checks with `--check` (v1.1).
+Planned: safety checks with `--check` (v1.1), and signed files in the installer and the zip.
 
 ## Security and signing
 
@@ -286,8 +323,11 @@ Smart App Control in Windows 11 blocks new programs that aren't signed with a
 publicly trusted certificate. My_W_Compilers keeps every security feature on and
 deals with this openly:
 
-- Every file we ship will be signed, using free code signing for open-source
-  projects.
+- The version in the Microsoft Store is signed by Microsoft, every program in it included. The
+  installer and the zip aren't signed yet. We want to change that with free code signing for
+  open-source projects.
+- A signed compiler doesn't sign what you build. Your own new programs have no signature, so
+  Smart App Control can still block them, whichever version you use.
 - If you already have a code-signing certificate, `mywc` signs every program you
   build with it, [once you turn that on](#signing-your-programs). Smart App Control counts
   only certificates from issuers that Windows trusts, not self-made ones.
@@ -296,14 +336,14 @@ deals with this openly:
 
 ## Status
 
-v0.3.0 is the newest preview. v1.0 needs signed files.
+v1.0.0 is the first version that isn't a preview.
 
 | Milestone | What it brings |
 |---|---|
 | v0.1 | First preview for early testers: the `mywc` front-end with our own GCC build, unsigned |
 | v0.2 | Second preview: installer, updates, setup for VS Code, signing with your own certificate; still unsigned. v0.2.1 fixes text in gdb, old encodings in gcc, and a page of the installer |
 | v0.3 | Projects with several files: `mywc new`, `build` and `test`, with CMake and Ninja; `mywc watch`; `std::println` and C23 names work; still unsigned |
-| v1.0 | Every file signed, and the winget package |
+| v1.0 | The signed version in the Microsoft Store, also with winget; every tool through `mywc`, such as `mywc make`; works next to other compilers; gdb works inside DLLs |
 | v1.1 | Safety checks (`--check`), Scoop and Chocolatey |
 
 ## The toolchain
@@ -378,7 +418,7 @@ resources/           files that mywc links into programs: UTF-8 manifest, start-
                      the compiler settings for CMake
 templates/           the projects that "mywc new" makes
 packaging/           puts mywc and the toolchain together into the zip; in setup/ the
-                     installer, and in msix/ a Microsoft Store package (a trial)
+                     installer, and in msix/ the package for the Microsoft Store
 tests/               tests of the finished folder, with sample programs; in vscode/ a test
                      that runs inside VS Code, and in compat/ programs for each standard
 benchmarks/          measures how long building takes, with gcc and with mywc

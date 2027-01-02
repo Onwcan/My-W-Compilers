@@ -88,11 +88,12 @@ begin
   if RegQueryDWordValue(HKEY_LOCAL_MACHINE, 'SYSTEM\CurrentControlSet\Control\CI\Policy', 'VerifiedAndReputablePolicyState', State) and (State = 1) then
     CreateOutputMsgPage(wpWelcome, 'Smart App Control is on', 'Please read this before you install.',
       'Smart App Control blocks programs that aren''t signed, and nobody can predict which ones. ' +
-      'This preview isn''t signed yet, and the programs that you build with it aren''t either. ' +
-      'So parts of {#Name} or your own programs may not start on this PC.' + #13#10#13#10 +
-      'Please don''t turn Smart App Control off just to try this preview: it protects the whole PC, ' +
-      'and a signed version is planned.' + #13#10#13#10 +
-      'You can install {#Name} anyway. The command "mywc doctor" explains more.');
+      'The files in this installer aren''t signed, so parts of {#Name} may not start on this PC.' + #13#10#13#10 +
+      'Better here: the version in the Microsoft Store. Microsoft signs it. To get it, close this installer ' +
+      'and search for {#Name} in the Microsoft Store.' + #13#10#13#10 +
+      'The programs that you build have no signature in either version, so Windows may still block some of ' +
+      'them. Please don''t turn Smart App Control off just for that: it protects the whole PC.' + #13#10#13#10 +
+      'You can install {#Name} here anyway. The command "mywc doctor" explains more.');
 end;
 
 { The page "Ready to Install". Without this, it would repeat the long texts above the

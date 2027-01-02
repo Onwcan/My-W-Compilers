@@ -100,7 +100,7 @@ jobs:
         run: |
           cd "$RUNNER_TEMP/release"
           url=$(gh release create "v$VERSION" --draft --target "$GITHUB_SHA" \
-            --title "My_W_Compilers $VERSION (preview)" \
+            --title "My_W_Compilers $VERSION" \
             --notes-file "$GITHUB_WORKSPACE/packaging/release-notes.md" \
             "My_W_Compilers-$VERSION-x64-setup.exe" "My_W_Compilers-$VERSION-x64.zip" \
             "My_W_Compilers-$VERSION-source.zip" SHA256SUMS.txt)

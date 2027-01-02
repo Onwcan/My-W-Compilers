@@ -159,7 +159,7 @@ include would be missing:
 3. Run the tests in the PowerShell that comes with Windows:
 
    ```powershell
-   powershell -ExecutionPolicy RemoteSigned -File tests\test-release.ps1 -Zip My_W_Compilers-0.3.0-x64.zip -Setup My_W_Compilers-0.3.0-x64-setup.exe -Out C:\t
+   powershell -ExecutionPolicy RemoteSigned -File tests\test-release.ps1 -Zip My_W_Compilers-1.0.0-x64.zip -Setup My_W_Compilers-1.0.0-x64-setup.exe -Out C:\t
    ```
 
 This runs the tests of the installer, the toolchain tests with `-CleanPC`, the `mywc` tests and

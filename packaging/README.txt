@@ -1,5 +1,5 @@
-My_W_Compilers - preview for early testers
-==========================================
+My_W_Compilers
+==============
 
 GCC and G++ for Windows 11, with two small commands: mywc for C and mywcpp for C++.
 
@@ -57,12 +57,20 @@ https://github.com/Onwcan/My-W-Compilers/blob/main/PRIVACY.md
 "mywc update" installs the new version if you used the installer. With the zip, it shows you
 where the new one is.
 
-This preview is not signed
---------------------------
+Smart App Control
+-----------------
 Smart App Control in Windows 11 blocks unsigned programs, and nobody can predict which
-ones. This preview therefore works reliably only on PCs where Smart App Control is off
-already. Please don't turn it off just to try this preview: it protects the whole PC, and
-a signed version is planned. "mywc doctor" shows its state.
+ones. "mywc doctor" shows whether it is on. Please don't turn it off just for this: it
+protects the whole PC.
+
+The version in the Microsoft Store is signed by Microsoft, so use that one if Smart App
+Control is on: https://apps.microsoft.com/detail/9NZC81PBCH2B
+
+The files of the installer and the zip are not signed. They work reliably only on PCs where
+Smart App Control is off already.
+
+The programs that you build have no signature in any version, so Windows can still block
+them. If you have a certificate for signing programs, "mywc sign on" uses it.
 
 If you share your programs
 --------------------------

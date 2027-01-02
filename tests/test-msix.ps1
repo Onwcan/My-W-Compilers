@@ -15,7 +15,7 @@
   Tests the package with VS Code too, which gets downloaded (test-vscode.ps1).
 
 .EXAMPLE
-  powershell -File .\test-msix.ps1 -Package C:\t\My_W_Compilers-0.3.0-store.msix -Work C:\t\work -Tools C:\t\My_W_Compilers\toolchain\bin
+  powershell -File .\test-msix.ps1 -Package C:\t\My_W_Compilers-1.0.0-store.msix -Work C:\t\work -Tools C:\t\My_W_Compilers\toolchain\bin
 #>
 param(
     [Parameter(Mandatory = $true)] [string] $Package,
