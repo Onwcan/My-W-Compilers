@@ -193,6 +193,9 @@ enum Kind {
 #[derive(Debug)]
 pub struct Target {
     pub name: String,
+    /// CMake's own name for it, and those of the targets that it needs.
+    id: String,
+    needs: Vec<String>,
     kind: Kind,
     /// The program or library.
     pub file: PathBuf,
@@ -210,6 +213,23 @@ impl Target {
             .iter()
             .any(|written| tests.contains(written))
     }
+}
+
+/// A target and everything that it needs, directly or not: what Ninja builds for it. Without a
+/// name, all targets.
+fn with_needs<'a>(targets: &'a [Target], name: Option<&str>) -> Vec<&'a Target> {
+    let Some(name) = name else { return targets.iter().collect() };
+    let mut found: Vec<&Target> = targets.iter().filter(|t| t.name == name).collect();
+    let mut next = 0;
+    while let Some(target) = found.get(next).copied() {
+        for needed in targets.iter().filter(|t| target.needs.contains(&t.id)) {
+            if !found.iter().any(|known| known.id == needed.id) {
+                found.push(needed);
+            }
+        }
+        next += 1;
+    }
+    found
 }
 
 pub struct Project {
@@ -616,8 +636,11 @@ impl Project {
             .unwrap_or_default();
         let file = files.iter().find(|f| f.rsplit('/').next() == Some(&name)).or(files.first());
         let groups = target.get("compileGroups").map(Json::list).unwrap_or_default();
+        let needs = target.get("dependencies").map(Json::list).unwrap_or_default();
         Some(Target {
             name: text(target, "name")?,
+            id: text(target, "id")?,
+            needs: needs.iter().filter_map(|needed| text(needed, "id")).collect(),
             kind,
             file: clean_path(&self.folder.join(file.map_or("", String::as_str))),
             place: target.get("paths").and_then(|p| text(p, "build")).unwrap_or_default(),
@@ -720,8 +743,9 @@ impl Project {
     }
 
     /// Gives new programs and DLLs what they need outside of the toolchain: GCC's runtime
-    /// DLLs, if they use them, and a signature, if the user wants one.
-    fn finish(&self, targets: &[Target]) -> Result<()> {
+    /// DLLs, if they use them, and a signature, if the user wants one. `wanted` is the target
+    /// that was built, if not all: programs that it doesn't need stay as they are.
+    fn finish(&self, targets: &[Target], wanted: Option<&str>) -> Result<()> {
         let own = &self.request.own;
         let certificate = match self.request.verb {
             Verb::Build => own.sign.then(sign::chosen).flatten(),
@@ -743,25 +767,33 @@ impl Project {
                 .map_err(|e| format!("can't write {}: {e}", note.display()))
         };
         let mut result = Ok(());
+        let built = with_needs(targets, wanted);
         for target in targets.iter().filter(|t| t.kind != Kind::Other) {
             let file = &target.file;
+            let is_built = built.iter().any(|t| t.id == target.id);
             let Ok(state) = cache::state(file) else { continue }; // not built
             if all.get(file).is_none_or(|done| done.state != state) {
-                for name in self.toolchain.copy_runtime(file)? {
-                    eprintln!("mywc: copied {name} next to {}", file.display());
-                }
                 let signer = match &old_signer {
                     Some((signer, end)) if time(file) <= Some(*end) && pe::is_signed(file) => {
                         signer
                     }
                     _ => "",
                 };
+                if is_built {
+                    for name in self.toolchain.copy_runtime(file)? {
+                        eprintln!("mywc: copied {name} next to {}", file.display());
+                    }
+                } else if signer.is_empty() {
+                    continue; // for the build that it belongs to
+                }
                 all.insert(
                     file.clone(),
                     Finished { state, signer: signer.into(), ..<_>::default() },
                 );
             }
-            let Some(done) = all.get_mut(file).filter(|_| result.is_ok()) else { continue };
+            let Some(done) = all.get_mut(file).filter(|_| is_built && result.is_ok()) else {
+                continue;
+            };
             result = self.sign(file, done, certificate.as_deref());
             if done.state != state {
                 // At once: without this note, mywc wouldn't know its own signature again.
@@ -842,7 +874,7 @@ impl Project {
         if let Some(code) = self.compile(Some(&program.name), &targets)? {
             return Ok(Err(code));
         }
-        self.finish(&targets)?;
+        self.finish(&targets, Some(&program.name))?;
         find_own_dlls(&targets);
         Ok(Ok(program.file.clone()))
     }
@@ -1017,7 +1049,7 @@ pub fn build(args: Vec<OsString>) -> Result<i32> {
     if let Some(code) = project.compile(wanted, &targets)? {
         return Ok(code);
     }
-    project.finish(&targets)?;
+    project.finish(&targets, wanted)?;
     let built = |t: &&Target| {
         t.kind != Kind::Other && wanted.is_none_or(|name| t.name == name) && t.file.is_file()
     };
@@ -1047,7 +1079,7 @@ pub fn test(args: Vec<OsString>) -> Result<i32> {
     if let Some(code) = project.compile(None, &targets)? {
         return Ok(code);
     }
-    project.finish(&targets)?;
+    project.finish(&targets, None)?;
     drop(lock);
 
     let (_, list, _) = project.output(&project.tools.ctest, &["--show-only=json-v1"])?;
@@ -1209,6 +1241,8 @@ mod tests {
     fn recognizes_tests() {
         let target = |file: &str| Target {
             name: "x".into(),
+            id: "x::@1".into(),
+            needs: Vec::new(),
             kind: Kind::Program,
             file: file.into(),
             place: ".".into(),
@@ -1220,6 +1254,37 @@ mod tests {
         assert!(is_test("C:/$a/t.exe", "add_test(\"t\" [=[C:/$a/t.exe]=])"));
         assert!(is_test("C:/$a/t.exe", "add_test(t \"C:/\\$a/t.exe\")"));
         assert!(!is_test("C:/a/t.exe", "add_test(\"t\" \"C:/a/t.exe.txt\" \"-xC:/a/t.exe\")"));
+    }
+
+    #[test]
+    fn finds_what_a_target_needs() {
+        let target = |name: &str, needs: &[&str]| Target {
+            name: name.into(),
+            id: format!("{name}::@1"),
+            needs: needs.iter().map(|needed| format!("{needed}::@1")).collect(),
+            kind: Kind::Program,
+            file: name.into(),
+            place: ".".into(),
+            cpp: false,
+        };
+        let all = [
+            target("app", &["middle", "part"]),
+            target("deep", &["middle"]), // in a circle
+            target("middle", &["deep", "not here"]),
+            target("other", &["part"]),
+            target("part", &[]),
+        ];
+        let names = |name: Option<&str>| {
+            let mut names: Vec<&str> =
+                with_needs(&all, name).iter().map(|t| t.name.as_str()).collect();
+            names.sort();
+            names.join(" ")
+        };
+        assert_eq!(names(Some("app")), "app deep middle part");
+        assert_eq!(names(Some("other")), "other part");
+        assert_eq!(names(Some("part")), "part");
+        assert_eq!(names(Some("none")), "");
+        assert_eq!(names(None), "app deep middle other part");
     }
 
     #[test]

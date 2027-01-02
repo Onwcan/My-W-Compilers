@@ -271,6 +271,7 @@ mywc sign on               # from now on, every build is signed (off: no more)
   the server doesn't answer, `mywc` says so and ends with an error.
 - In a project, `mywc build` signs again if you chose another certificate or ask for a time
   stamp, also when there is nothing to compile. It leaves signatures alone that aren't from it.
+  With `--target`, it changes only that program and the DLLs that it needs.
 
 ### VS Code
 

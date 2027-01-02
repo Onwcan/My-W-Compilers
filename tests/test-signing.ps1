@@ -174,6 +174,51 @@ try {
     Set-Location $Work
     Test-Mywc 'back to the other one' 0 @('mywc test ecc') @('sign', 'on', $ecc)
 
+    # --- One of several programs ----------------------------------------------
+    # --target changes the signatures of that program and of the DLL that it needs, nothing else.
+    $null = New-Item -ItemType Directory "$Work\several"
+    Set-Location "$Work\several"
+    [IO.File]::WriteAllText("$Work\several\CMakeLists.txt", (@('cmake_minimum_required(VERSION 3.25)', 'project(several LANGUAGES C)',
+                'add_library(part SHARED part.c)', 'add_library(alone SHARED part.c)', 'add_library(middle STATIC middle.c)', 'target_link_libraries(middle PRIVATE part)',
+                'add_executable(app app.c)', 'target_link_libraries(app PRIVATE middle)', 'add_executable(other app.c)', 'target_link_libraries(other PRIVATE middle)') -join "`n"))
+    [IO.File]::WriteAllText("$Work\several\part.c", '__declspec(dllexport) int part(void) { return 7; }')
+    [IO.File]::WriteAllText("$Work\several\middle.c", 'int part(void); int middle(void) { return part(); }')
+    [IO.File]::WriteAllText("$Work\several\app.c", "#include <stdio.h>`nint middle(void);`nint main(void) { printf(`"value %d\n`", middle()); return 0; }")
+    $several = @{ app = 'app.exe'; part = 'libpart.dll'; other = 'other.exe'; alone = 'libalone.dll' }
+    # $Signers: whose signature each of them has then. All others must be the same file as before.
+    function Test-Target([string] $Name, [string[]] $Arguments, [hashtable] $Signers, [string] $Has = 'no work to do') {
+        $state = {
+            param([string] $File)
+            if (Test-Path $File) { "$((Get-FileHash -LiteralPath $File -Algorithm SHA256).Hash) $((Get-Item $File).LastWriteTimeUtc.Ticks)" }
+        }
+        $before = @{}
+        foreach ($key in $several.Keys) { $before[$key] = & $state "out\mywc\debug\$($several[$key])" }
+        $r = Invoke-Mywc @Arguments
+        $wrong = @(foreach ($key in $several.Keys) {
+                $file = "out\mywc\debug\$($several[$key])"
+                if ($Signers.ContainsKey($key)) {
+                    $now = Get-Signer "several\$file"
+                    if ($now -cne $Signers[$key]) { "${key}: $now, expected: $($Signers[$key])" }
+                } elseif ((& $state $file) -ne $before[$key]) { "$key was changed" }
+            })
+        Add-Result "several programs: $Name" ($r.Exit -eq 0 -and $r.Text.Contains($Has) -and $wrong.Count -eq 0) "$($r.Show); wrong: $($wrong -join ', ')"
+    }
+    $with = { param([string] $Signer, [string[]] $Keys = @('app', 'part', 'other', 'alone')) $all = @{}; foreach ($key in $Keys) { $all[$key] = $Signer }; $all }
+    Test-Target 'all are signed' @('build') (& $with 'CN=mywc test ecc') 'Linking'
+    Test-Mywc 'several programs: the certificate for them' 0 @('mywc test rsa') @('sign', 'on', $rsa)
+    Test-Target 'another certificate for one' @('build', '--target', 'app') (& $with 'CN=mywc test rsa' 'app', 'part')
+    Test-Target 'a time stamp for one' @('build', '--target', 'app', "--mywc-timestamp=$url") (& $with 'CN=mywc test rsa; time stamp of CN=mywc test time' 'app', 'part')
+    Test-Target 'one without a signature' @('build', '--target', 'app', '--mywc-no-sign') (& $with 'not signed' 'app', 'part')
+    Test-Target 'run changes nothing' @('run', '--target', 'app') @{} 'value 7'
+    Test-Target 'the other one' @('build', '--target', 'other') (& $with 'CN=mywc test rsa' 'other', 'part')
+    Test-Target 'then all' @('build') (& $with 'CN=mywc test rsa')
+    # mywc 0.3.0 noted only the certificate. After a build of one program, the others are still mywc's.
+    [IO.File]::WriteAllText("$Work\several\out\mywc\debug\mywc-finished.txt", $rsa)
+    Test-Target 'after 0.3.0, one' @('build', '--target', 'app', '--mywc-no-sign') (& $with 'not signed' 'app', 'part')
+    Test-Target 'after 0.3.0, all' @('build', '--mywc-no-sign') (& $with 'not signed')
+    Set-Location $Work
+    Test-Mywc 'and the other certificate again' 0 @('mywc test ecc') @('sign', 'on', $ecc)
+
     Remove-TestCertificate $ecc
     Test-Mywc 'the certificate is gone' 1 @('hello.exe is built, but not signed', "isn't on this PC now", 'mywc sign off') @('hello.c', '-o', 'hello')
     Test-Mywc 'doctor: the certificate is gone' 1 @("mywc can't sign what it builds") @('doctor')
