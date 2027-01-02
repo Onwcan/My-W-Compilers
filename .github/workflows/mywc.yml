@@ -32,10 +32,6 @@ on:
         description: Test with VS Code and its C/C++ extension too
         type: boolean
         default: false
-      from_release:
-        description: Usually off. Take the old toolchain of the newest release, not the newest build
-        type: boolean
-        default: false
   workflow_call: # by the release workflow
     inputs:
       release:
@@ -60,9 +56,13 @@ concurrency:
 env:
   RUSTUP_TOOLCHAIN: 1.99.1
 
+# A red check or test doesn't stop the ones after it, so that one run shows everything that is
+# wrong. A step runs if the step that makes what it needs worked. The run is red all the same.
 jobs:
   build:
     if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
+    outputs:
+      zip: ${{ steps.upload.outputs.artifact-id }} # empty if there is no zip
     runs-on: windows-2025
     timeout-minutes: 40
     steps:
@@ -74,70 +74,89 @@ jobs:
           persist-credentials: false
 
       - name: Install Rust
+        id: rust
         run: rustup toolchain install $env:RUSTUP_TOOLCHAIN --profile minimal --component clippy --component rustfmt
 
       - name: Check the format
         run: cargo fmt --check
 
       - name: Lint
+        if: ${{ !cancelled() && steps.rust.outcome == 'success' }}
         run: cargo clippy --locked --all-targets -- -D warnings
 
       - name: Unit tests
+        if: ${{ !cancelled() && steps.rust.outcome == 'success' }}
         run: cargo test --locked
 
       - name: Build
+        id: build
+        if: ${{ !cancelled() && steps.rust.outcome == 'success' }}
         run: cargo build --locked --release
 
       - name: Get the toolchain
+        id: toolchain
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           BRANCH: ${{ github.event.repository.default_branch }}
           RELEASE: ${{ inputs.release }}
-          FROM_RELEASE: ${{ inputs.from_release }}
-        run: >-
-          ./packaging/get-toolchain.ps1 -Out "$env:RUNNER_TEMP\tc" -Branch $env:BRANCH
-          -Release:($env:RELEASE -eq 'true') -FromRelease:($env:FROM_RELEASE -eq 'true')
+        run: ./packaging/get-toolchain.ps1 -Out "$env:RUNNER_TEMP\tc" -Branch $env:BRANCH -Release:($env:RELEASE -eq 'true')
 
       - name: Make the zip
+        id: zip
+        if: ${{ !cancelled() && steps.toolchain.outcome == 'success' }}
         run: ./packaging/make-zip.ps1 -Toolchain "$env:RUNNER_TEMP\tc\mingw64" -Mywc target\release\mywc.exe -Out "$env:RUNNER_TEMP\out"
 
-      # From the unpacked zip, as a user would have it, in a folder with a space.
-      - name: Test the zip
+      # The tests use the unpacked zip, as a user would have it, in a folder with a space.
+      - name: Unpack the zip
+        id: unpack
+        if: ${{ !cancelled() && steps.zip.outcome == 'success' }}
         run: |
           New-Item -ItemType Directory -Force "$env:RUNNER_TEMP\my programs" | Out-Null
           tar -xf (Get-Item "$env:RUNNER_TEMP\out\*.zip").FullName -C "$env:RUNNER_TEMP\my programs"
-          ./tests/run-tests.ps1 -Install "$env:RUNNER_TEMP\my programs\My_W_Compilers" -Work "$env:RUNNER_TEMP\test-work"
+
+      - name: Test the zip
+        if: ${{ !cancelled() && steps.unpack.outcome == 'success' }}
+        run: ./tests/run-tests.ps1 -Install "$env:RUNNER_TEMP\my programs\My_W_Compilers" -Work "$env:RUNNER_TEMP\test-work"
 
       - name: Test signing
+        if: ${{ !cancelled() && steps.unpack.outcome == 'success' }}
         run: ./tests/test-signing.ps1 -Install "$env:RUNNER_TEMP\my programs\My_W_Compilers" -Work "$env:RUNNER_TEMP\signing"
 
       - name: Test on a Dev Drive
+        if: ${{ !cancelled() && steps.unpack.outcome == 'success' }}
         run: ./tests/test-dev-drive.ps1 -Install "$env:RUNNER_TEMP\my programs\My_W_Compilers" -Work "$env:RUNNER_TEMP\dev-drive"
 
       # Downloads the official CMake and Ninja, as mywc does it for its users.
       - name: Test projects
+        if: ${{ !cancelled() && steps.unpack.outcome == 'success' }}
         run: ./tests/test-projects.ps1 -Install "$env:RUNNER_TEMP\my programs\My_W_Compilers" -Work "$env:RUNNER_TEMP\projects"
 
       # Odd names, long paths, read-only, a network path, a full disk. Changes settings of this
       # runner and puts them back.
       - name: Test unusual folders
+        if: ${{ !cancelled() && steps.unpack.outcome == 'success' }}
         run: ./tests/test-folders.ps1 -Install "$env:RUNNER_TEMP\my programs\My_W_Compilers" -Work "$env:RUNNER_TEMP\folders" -ChangeWindows
 
       # GitHub's PCs have MinGW, LLVM and Visual Studio too. Each of them comes first on PATH once.
       - name: Test next to other compilers
+        if: ${{ !cancelled() && steps.unpack.outcome == 'success' }}
         run: ./tests/test-neighbours.ps1 -Install "$env:RUNNER_TEMP\my programs\My_W_Compilers" -Work "$env:RUNNER_TEMP\neighbours"
 
       # C and C++ together, windows, icons, libraries, DLLs, and the debugger.
       - name: Test programs for Windows and the debugger
+        if: ${{ !cancelled() && steps.unpack.outcome == 'success' }}
         run: ./tests/test-programs.ps1 -Install "$env:RUNNER_TEMP\my programs\My_W_Compilers" -Work "$env:RUNNER_TEMP\programs"
 
       # What works of C11 to C++26, and what mywc adds to gcc's command line.
       - name: Test the language standards
+        if: ${{ !cancelled() && steps.unpack.outcome == 'success' }}
         run: ./tests/test-compat.ps1 -Install "$env:RUNNER_TEMP\my programs\My_W_Compilers" -Work "$env:RUNNER_TEMP\compat"
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: success() || failure()
+        id: upload
+        if: ${{ !cancelled() && steps.zip.outcome == 'success' }}
         with:
           name: My_W_Compilers-preview
           path: ${{ runner.temp }}/out/*.zip
@@ -145,9 +164,11 @@ jobs:
           retention-days: 14
           if-no-files-found: warn
 
-  # From the zip that was just tested, so the installer has the same files.
+  # From the zip that was just tested, so the installer has the same files. Like the jobs below, it
+  # runs after red tests too, if there is a zip.
   setup:
     needs: build
+    if: ${{ !cancelled() && (needs.build.result == 'success' || needs.build.outputs.zip != '') }}
     runs-on: windows-2025
     timeout-minutes: 30
     steps:
@@ -164,6 +185,7 @@ jobs:
           path: ${{ runner.temp }}/zip
 
       - name: Make the installer
+        id: installer
         run: |
           New-Item -ItemType Directory "$env:RUNNER_TEMP\my programs" | Out-Null
           tar -xf (Get-Item "$env:RUNNER_TEMP\zip\*.zip").FullName -C "$env:RUNNER_TEMP\my programs"
@@ -176,6 +198,7 @@ jobs:
 
       # Fails if a program or DLL in there isn't explained in packaging/shipped-files.txt.
       - name: List all shipped files
+        if: ${{ !cancelled() && steps.installer.outcome == 'success' }}
         run: >-
           ./packaging/list-files.ps1 -Folder "$env:RUNNER_TEMP\my programs\My_W_Compilers"
           -Setup (Get-Item "$env:RUNNER_TEMP\out\*-setup.exe").FullName -Uninstaller "$env:RUNNER_TEMP\test-work\unins000.exe"
@@ -199,8 +222,8 @@ jobs:
   # Only for a release, or when started by hand with the checkbox: it downloads VS Code and the
   # extension, and a problem there shouldn't stop other work.
   vscode:
-    if: inputs.vscode
     needs: build
+    if: ${{ !cancelled() && inputs.vscode && (needs.build.result == 'success' || needs.build.outputs.zip != '') }}
     runs-on: windows-2025
     timeout-minutes: 25
     steps:
@@ -225,8 +248,8 @@ jobs:
 
   # A trial, only when started by hand with the checkbox: packaging/msix/make-msix.ps1.
   store-package:
-    if: inputs.store_package
     needs: build
+    if: ${{ !cancelled() && inputs.store_package && (needs.build.result == 'success' || needs.build.outputs.zip != '') }}
     runs-on: windows-2025
     timeout-minutes: 45
     steps:

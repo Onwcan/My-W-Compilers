@@ -17,15 +17,11 @@
 
 .PARAMETER Release
   For a release: an old toolchain is an error, not only a warning.
-
-.PARAMETER FromRelease
-  Use the newest release even if a run still has its files.
 #>
 param(
     [Parameter(Mandatory = $true)] [string] $Out,
     [string] $Branch = 'main',
-    [switch] $Release,
-    [switch] $FromRelease
+    [switch] $Release
 )
 
 $ErrorActionPreference = 'Stop'
@@ -52,10 +48,7 @@ function Expand-Zip([string] $Zip, [string[]] $Only = @()) {
 
 Push-Location (Split-Path $PSScriptRoot)
 try {
-    $run = $null
-    if (-not $FromRelease) {
-        $run = Invoke-Gh run list --workflow toolchain-cross.yml --branch $Branch --event workflow_dispatch --status success --limit 1 --json databaseId --jq '.[].databaseId'
-    }
+    $run = Invoke-Gh run list --workflow toolchain-cross.yml --branch $Branch --event workflow_dispatch --status success --limit 1 --json databaseId --jq '.[].databaseId'
     if ($run) {
         $kept = Invoke-Gh api "repos/{owner}/{repo}/actions/runs/$run/artifacts?name=toolchain-cross" --jq 'any(.artifacts[]; .expired | not)'
         if ($kept -ne 'true') {
@@ -93,9 +86,7 @@ try {
         $text = "The toolchain of $source is older than the changes in $($changed -join ', ')"
         # The source code of a release has to be the one that its programs were built from.
         if ($Release) { throw "$text. Start $build, and make the release when it is green." }
-        $text += ', so tests that need them fail. '
-        $text += if ($FromRelease) { 'This run was told to take the toolchain from a release. Start it again without that, and it takes the newest build.' }
-        else { "Start $build. When it is green, the mywc workflow runs again by itself." }
+        $text += ", so tests that need them fail. Start $build. When it is green, the mywc workflow runs again by itself."
         "::warning title=Old toolchain::$text"
         if ($env:GITHUB_STEP_SUMMARY) { "**Old toolchain:** $text`n" >> $env:GITHUB_STEP_SUMMARY }
     }
