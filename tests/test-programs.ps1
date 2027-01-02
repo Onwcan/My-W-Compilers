@@ -44,6 +44,9 @@ foreach ($name in 'CPATH', 'C_INCLUDE_PATH', 'CPLUS_INCLUDE_PATH', 'LIBRARY_PATH
     Remove-Item "Env:$name" -ErrorAction SilentlyContinue
 }
 
+# When the console uses UTF-8, Windows PowerShell sends every program a byte order mark first.
+if ([Console]::InputEncoding.GetPreamble()) { [Console]::InputEncoding = New-Object Text.UTF8Encoding $false }
+
 $results = New-Object System.Collections.Generic.List[object]
 function Add-Result([string] $Name, [bool] $Pass, [string] $Detail) {
     $Detail = ($Detail -replace '\x1b\[[0-9;]*[mK]' -replace '\s+', ' ').Trim()
