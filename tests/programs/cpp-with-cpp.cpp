@@ -1,5 +1,5 @@
 // A program in C++ with a DLL in C++: both share objects, exceptions and types. That is what
-// --mywc-dynamic is for. test-programs.ps1 also builds it without, to see what happens then.
+// --mywc-dynamic is for. test-programs.ps1 also builds it without: then only the last check fails.
 #include "check.h"
 #include "parts.hpp"
 #include <cstring>

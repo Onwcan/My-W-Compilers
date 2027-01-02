@@ -90,10 +90,12 @@ try {
     if ($LASTEXITCODE -ne 0) { throw "git can't list the toolchain folder" }
     $changed = @(Compare-Object $built $here | ForEach-Object { ($_.InputObject -split ' ', 2)[1] } | Where-Object { $_ -notmatch $other } | Sort-Object -Unique)
     if ($changed) {
-        $text = "The newest toolchain ($source) is older than the changes in $($changed -join ', ')"
+        $text = "The toolchain of $source is older than the changes in $($changed -join ', ')"
         # The source code of a release has to be the one that its programs were built from.
         if ($Release) { throw "$text. Start $build, and make the release when it is green." }
-        $text += ", so tests that need them fail. Start $build. When it is green, the mywc workflow runs again by itself."
+        $text += ', so tests that need them fail. '
+        $text += if ($FromRelease) { 'This run was told to take the toolchain from a release. Start it again without that, and it takes the newest build.' }
+        else { "Start $build. When it is green, the mywc workflow runs again by itself." }
         "::warning title=Old toolchain::$text"
         if ($env:GITHUB_STEP_SUMMARY) { "**Old toolchain:** $text`n" >> $env:GITHUB_STEP_SUMMARY }
     }

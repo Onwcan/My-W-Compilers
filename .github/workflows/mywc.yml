@@ -24,16 +24,16 @@ on:
     branches: [main]
   workflow_dispatch:
     inputs:
-      from_release:
-        description: Take the toolchain from the newest release, even if a build still has it
-        type: boolean
-        default: false
       store_package:
         description: Make and test the Microsoft Store package too
         type: boolean
         default: false
       vscode:
         description: Test with VS Code and its C/C++ extension too
+        type: boolean
+        default: false
+      from_release:
+        description: Usually off. Take the old toolchain of the newest release, not the newest build
         type: boolean
         default: false
   workflow_call: # by the release workflow

@@ -135,12 +135,13 @@ if (Test-Build 'a program in C++ with a DLL in C++' $mywcpp ($warnings + @('--my
     Test-Checks 'a program in C++ with a DLL in C++ (--mywc-dynamic)' (Invoke-Proc "$Work\cpp-with-cpp.exe")
     Add-Needs 'C++ with a DLL in C++' 'cpp-with-cpp.exe'
 }
-# Without --mywc-dynamic, the program has a C++ library of its own. Nobody promises that the two
-# work together. Only written down, to know it.
+# Without --mywc-dynamic, program and DLL have a C++ library each. Everything works except a 16-byte
+# atomic variable that both change: each library has its own locks for it. The README says so.
 if (Test-Build 'the same program without --mywc-dynamic' $mywcpp ($warnings + @('cpp-with-cpp.cpp', '-L.', '-lparts', '-o', 'cpp-mixed'))) {
     $r = Invoke-Proc "$Work\cpp-mixed.exe"
-    $bad = @($r.Out.Split("`n") | Where-Object { $_ -match '^(FAILED|counted)' })
-    Add-Result 'only for information: the same program without --mywc-dynamic' $true "exit 0x$('{0:X8}' -f $r.Exit), $([regex]::Matches($r.Out, '(?m)^ok:').Count) checks ok; $($bad -join '; ') $($r.Err)"
+    $good = [regex]::Matches($r.Out, '(?m)^ok: (?!one atomic variable)').Count
+    $bad = @($r.Out.Split("`n") | Where-Object { $_ -match '^FAILED' -and $_ -notmatch ': one atomic variable of 16 bytes$' })
+    Add-Result 'the same program without --mywc-dynamic: all but the atomic variable' ($good -eq 12 -and -not $bad -and -not $r.Err) $(Format-Run $r)
 }
 
 # --- Programs for Windows -----------------------------------------------------
@@ -213,7 +214,7 @@ $built = (Test-Build 'a DLL with -g' $mywcpp @('-g', '-shared', "$source\parts.c
     (Test-Build 'a program with -g' $mywcpp @('-g', '--mywc-dynamic', "$source\debugged.cpp", 'debug\parts.dll', '-o', 'debug\debugged'))
 if ($built) {
     $r = Invoke-Proc $mywc (Get-Gdb @('break add if b == 3', 'run one "two words"', 'info args', 'backtrace', 'up', 'info locals', 'print *place',
-            'watch total', 'continue', 'delete', "tbreak debugged.cpp:$(Get-Line 'over = true')", 'continue', 'info threads', 'thread apply all backtrace 9',
+            'watch total', 'continue', 'delete', "tbreak debugged.cpp:$(Get-Line 'over = true')", 'continue', 'info threads', 'thread apply all backtrace 30',
             'break parts_sort', 'continue', 'info sharedlibrary parts', 'tbreak in_order', 'continue', 'backtrace', 'delete', 'continue') @('debug\debugged.exe')) "typed here`n"
     Test-Session 'one session' $r ([ordered]@{
             'a breakpoint with a condition' = 'Breakpoint 1, add \(a=3, b=3\) at .*debugged\.cpp:', "(?m)^$(Get-Line 'int sum')\s+int sum = a \+ b;", '(?m)^a = 3\nb = 3$'
@@ -228,9 +229,11 @@ if ($built) {
             'typed input and arguments' = 'typed typed here, total 15, last word two words, 7\.5', 'exited normally'
         })
     [IO.File]::WriteAllText("$Work\typed.txt", "from a file`n")
-    $r = Invoke-Proc $mywc (Get-Gdb @("tbreak debugged.cpp:$(Get-Line 'in the DLL')", 'run < typed.txt', 'step', 'finish', 'continue') @('debug\debugged.exe'))
+    # The DLL returns to the code right after the call, and that can be the next line already.
+    $call = Get-Line 'in the DLL'
+    $r = Invoke-Proc $mywc (Get-Gdb @("tbreak debugged.cpp:$call", 'run < typed.txt', 'step', 'finish', 'continue') @('debug\debugged.exe'))
     Test-Session 'step by step' $r ([ordered]@{
-            'into a DLL and back' = '(?m)^parts_sort \(numbers=', "(?m)^(0x\w+ in )?main \(.*debugged\.cpp:$(Get-Line 'in the DLL')$"
+            'into a DLL and back' = '(?m)^parts_sort \(numbers=', "(?m)^(0x\w+ in )?main \(.*debugged\.cpp:($call|$([int] $call + 1))$"
             'input from a file' = 'typed from a file, total 15'
         })
 }

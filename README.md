@@ -126,9 +126,10 @@ mywc main.c parts.dll -o main          # a program that uses it
 An import library works too: `-Wl,--out-implib,libparts.dll.a` makes one, and `-L. -lparts` finds
 it. A DLL uses GCC's own DLLs, and `mywc` copies the ones it needs next to it.
 
-If program and DLL give each other C++ objects or exceptions, they have to share one C++ library.
-Build the program with `--mywc-dynamic` then. With functions in C (`extern "C"`) between them,
-that isn't necessary.
+If program and DLL give each other C++ objects or exceptions, build the program with
+`--mywc-dynamic`. Both use one C++ library then. Without it each has its own. Classes, exceptions
+and memory from the other side still work (`tests/test-programs.ps1` checks that), but an atomic
+variable of 16 bytes that both change does not.
 
 The other tools work the same way: `mywc make`, `mywc windres app.rc app.o`, `mywc objdump -d
 main.exe` and so on. They find each other and GCC, also if `gcc` isn't on PATH. `mywc gcc` and
