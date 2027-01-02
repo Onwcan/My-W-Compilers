@@ -129,7 +129,7 @@ impl Toolchain {
 
     /// Runs the compiler on the user's console and returns its exit code.
     pub fn compile(&self, language: Language, args: &[OsString]) -> Result<i32> {
-        if let Some(reason) = place::endless_temp() {
+        if let Some(reason) = place::endless_temp().or_else(|| place::sources_not_fetched(args)) {
             return Err(reason);
         }
         let compiler = self.compiler(language);
@@ -145,7 +145,8 @@ impl Toolchain {
         let code = ended.map_err(|e| cant_start(&compiler, &e))?.code;
         if code != 0 {
             self.explain_failure();
-            if let Some(reason) = place::too_long(args) {
+            if let Some(reason) = place::too_long(args).or_else(|| place::headers_not_fetched(args))
+            {
                 eprintln!("mywc: {reason}");
             }
         }

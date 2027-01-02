@@ -384,6 +384,11 @@ impl Project {
         let folder = &self.folder;
         let failed = |e: std::io::Error| format!("can't write to {}: {e}", folder.display());
         let stamp = folder.join(STAMP);
+        // Every build reads these two.
+        let needed = [stamp.clone(), self.source.join("CMakePresets.json")];
+        if let Some(reason) = place::not_fetched(needed) {
+            return Err(reason);
+        }
         let mut old = fs::read_to_string(&stamp).unwrap_or_default();
         let empty = fs::read_dir(folder).map_or(true, |mut entries| entries.next().is_none());
         if !empty && old.lines().next() != Some(STAMP_FORMAT) {
@@ -449,7 +454,7 @@ impl Project {
         place::note_hidden(&self.source.join("out"));
         let code = self.show(cmake, !self.request.verbose)?;
         if code != 0 {
-            self.toolchain.explain_failure();
+            self.explain_failure();
             eprintln!("mywc: {}", explain::SET_UP_FAILED);
             if let Some(reason) = place::deep_project(&self.source) {
                 eprintln!("mywc: {reason}");
@@ -462,6 +467,14 @@ impl Project {
             eprintln!("mywc: {}", explain::PROJECT_WITH_DLLS);
         }
         Ok(None)
+    }
+
+    /// After a failed build: names a reason that isn't in the project itself.
+    fn explain_failure(&self) {
+        self.toolchain.explain_failure();
+        if let Some(reason) = place::project_not_fetched(&self.source) {
+            eprintln!("mywc: {reason}");
+        }
     }
 
     /// Ninja knows which files CMake has read, and runs it again if one of them changed. This
@@ -483,7 +496,7 @@ impl Project {
             drop(console);
         }
         if !ok {
-            self.toolchain.explain_failure();
+            self.explain_failure();
             eprintln!("mywc: {}", explain::SET_UP_FAILED);
         }
         Ok((!ok).then_some(1))
@@ -653,7 +666,7 @@ impl Project {
         if code == 0 {
             return Ok(None);
         }
-        self.toolchain.explain_failure();
+        self.explain_failure();
         let left = self.steps_left(target)?.unwrap_or_default();
         let linking = !left.is_empty() && left.iter().all(|step| step.starts_with("Linking "));
         let in_use = |file: &Path| {

@@ -28,6 +28,7 @@ const HKEY_LOCAL_MACHINE: usize = 0x8000_0002;
 const RRF_RT_REG_DWORD: u32 = 0x10;
 const CP_UTF8: u32 = 65001;
 const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
+const FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS: u32 = 0x0040_0000;
 const FILE_FLAG_BACKUP_SEMANTICS: u32 = 0x0200_0000; // needed to open a folder
 const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x0020_0000; // the link, not what it leads to
 const FSCTL_QUERY_PERSISTENT_VOLUME_STATE: u32 = 0x9_023C;
@@ -628,6 +629,13 @@ pub fn package_family() -> Option<String> {
 pub fn is_alias(path: &Path) -> bool {
     std::fs::symlink_metadata(path)
         .is_ok_and(|m| m.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0)
+}
+
+/// Whether a file is only in the cloud, as in OneDrive with "Files On-Demand". Windows fetches it
+/// as soon as somebody reads it.
+pub fn is_online_only(file: &Path) -> bool {
+    std::fs::metadata(file)
+        .is_ok_and(|m| m.file_attributes() & FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS != 0)
 }
 
 #[derive(Debug, PartialEq, Eq, Clone, Copy)]

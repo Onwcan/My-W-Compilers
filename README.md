@@ -177,6 +177,8 @@ with `mywc`, as long as they can be built with GCC:
 - In a network folder such as `\\server\share`, a project needs a drive letter, because CMake and
   Ninja can't build without one. `mywc` shows the command for it. Single files work there as
   they are.
+- OneDrive folders work, also with files that are only online. But OneDrive uploads what `mywc`
+  builds too, so a folder outside of it saves time and traffic.
 
 CMake and Ninja aren't part of the download. The first project asks before it gets the official
 versions from GitHub (54 MB) and checks them against fixed checksums. `mywc tools install` does
@@ -364,9 +366,9 @@ cargo build --release
 
 `test-projects.ps1`, `test-folders.ps1` and `test-neighbours.ps1` download CMake and Ninja into
 their work folders. `test-neighbours.ps1` puts the other compilers of the PC first on PATH.
-`test-folders.ps1` tries odd names, long paths, read-only and network folders; in CI, with
-`-ChangeWindows`, a full disk too. The last line makes the installer. It downloads Inno Setup,
-checks it, and unpacks it into the output folder.
+`test-folders.ps1` tries odd names, long paths, read-only and network folders, and files that are
+only in the cloud; in CI, with `-ChangeWindows`, a full disk too. The last line makes the
+installer. It downloads Inno Setup, checks it, and unpacks it into the output folder.
 
 ## Repository layout
 

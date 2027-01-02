@@ -1,11 +1,12 @@
 <#
 .SYNOPSIS
-  Tests mywc in unusual folders: odd names, long paths, read-only, a network path, a full disk.
+  Tests mywc in unusual folders: odd names, long paths, read-only, a network path, a full disk,
+  files that are only in the cloud.
 
 .DESCRIPTION
   Builds single files and projects in such folders, and checks that mywc either works there or
   says what is wrong with the folder. Lets mywc download the official CMake and Ninja (54 MB)
-  into the Work folder. For the tests of a deep install folder, the My_W_Compilers folder gets
+  into the Work folder. Needs cloud-folder.cs next to it, which stands in for OneDrive. For the tests of a deep install folder, the My_W_Compilers folder gets
   another name for a moment. No window opens.
   Works in Windows PowerShell 5.1 and PowerShell 7. Exits with 1 if a test fails.
 
@@ -212,6 +213,92 @@ $gone = @{ TMP = "$Work\not there"; TEMP = "$Work\not there" }
 Set-Source "$Work\new.c" "int main(void) { return 0; }`n" # not in the cache yet
 Test-Result 'no folder for temporary files: run' (Invoke-Mywc $Work @('run', 'new.c') $gone) 1 @("the folder for temporary files isn't there", 'not there')
 Test-Result 'no folder for temporary files: doctor' (Invoke-Mywc $Work @('doctor') $gone) 1 @("the folder for temporary files isn't there")
+
+# --- Files that are only in the cloud -------------------------------------------
+# As in OneDrive with "Files On-Demand", but without an account: see cloud-folder.cs.
+$folder = (New-Item -ItemType Directory "$Work\OneDrive - My School").FullName
+# Takes the contents of all files in there away from this PC.
+function Hide-Files {
+    $count = [CloudFolder]::UploadAll($folder, $true)
+    $files = @(Get-ChildItem $folder -Recurse -Force -File | Where-Object { $_.Length })
+    if ($count -ne $files.Count) { throw "only $count of $($files.Count) files are online only" }
+    [CloudFolder]::Fetched() | Out-Null
+}
+function Invoke-InCloud([string] $Below, [string[]] $Arguments) {
+    $r = Invoke-Mywc "$folder$Below" $Arguments
+    $fetched = @([CloudFolder]::Fetched() | Select-Object -Unique)
+    $r.Err += " fetched: $($fetched.Count) $($fetched -join ', ')"
+    $r.Show += " fetched: $($fetched.Count) $($fetched -join ', ')"
+    $r
+}
+function Test-NotFetched([string] $Name, $r, [string] $File) {
+    Test-Result $Name $r 1 @("$File is only in the cloud", 'check that OneDrive is running')
+}
+$problem = ''
+try {
+    Add-Type -TypeDefinition ([IO.File]::ReadAllText("$PSScriptRoot\cloud-folder.cs"))
+    [CloudFolder]::Start($folder)
+} catch { $problem = "$($_.Exception.GetBaseException().Message)" }
+if (-not $problem) {
+    try {
+        New-Source $folder
+        Hide-Files
+        $r = Invoke-InCloud '' @('main.c', '-o', 'main')
+        Test-Result 'online only: build' $r 0 @('fetched: 2 main.c, value.h')
+        Hide-Files
+        Test-Result 'online only: the program' (Invoke-Program "$folder\main.exe" $folder '') 0 @('value 1')
+        Test-Result 'online only: run' (Invoke-InCloud '' @('run', 'main.c')) 0 @('value 1')
+        Hide-Files
+        $r = Invoke-InCloud '' @('run', 'main.c')
+        Test-Result 'online only: run from the cache fetches nothing' $r 0 @('value 1', 'fetched: 0')
+        Test-Result 'online only: over an old program' (Invoke-InCloud '' @('-g', 'main.c', '-o', 'main')) 0
+        $r = Invoke-InCloud '' @('new', 'app')
+        Hide-Files
+        Test-Result 'online only: run a project' (Invoke-InCloud '\app' @('run')) 0 @('Hello, world!')
+        $r = Invoke-InCloud '\app' @('build') # the test program too
+        Hide-Files
+        Test-Result 'online only: nothing to build' (Invoke-InCloud '\app' @('build')) 0 @('no work to do')
+        Hide-Files
+        Add-Content "$folder\app\src\greeting.c" '// changed'
+        Test-Result 'online only: test a changed project' (Invoke-InCloud '\app' @('test')) 0 @('100% tests passed')
+
+        [CloudFolder]::NoInternet = $true
+        Hide-Files
+        Test-NotFetched 'no internet: build' (Invoke-InCloud '' @('main.c', '-o', 'main')) 'main.c'
+        Test-Result 'no internet: run from the cache' (Invoke-InCloud '' @('run', 'main.c')) 0 @('value 1')
+        Test-NotFetched 'no internet: a project' (Invoke-InCloud '\app' @('build')) 'mywc.txt'
+        Remove-Item "$folder\app\out" -Recurse -Force
+        Test-NotFetched 'no internet: a project without its out folder' (Invoke-InCloud '\app' @('build')) 'CMakePresets.json'
+        # Everything that is asked for first is here, and a header isn't.
+        Set-Source "$folder\main.c" $main
+        Test-NotFetched 'no internet: a header' (Invoke-InCloud '' @('main.c', '-o', 'main')) 'value.h'
+        [CloudFolder]::NoInternet = $false
+        $r = Invoke-InCloud '\app' @('build')
+        Hide-Files
+        [CloudFolder]::NoInternet = $true
+        foreach ($file in Get-ChildItem "$folder\app" -Recurse -Force -File | Where-Object { $_.Extension -ne '.h' }) {
+            [CloudFolder]::Keep($file.FullName)
+        }
+        Set-Source "$folder\app\src\greeting.c" "#include `"greeting.h`"`n"
+        [IO.File]::SetLastWriteTime("$folder\app\src\greeting.c", (Get-Date))
+        Test-NotFetched 'no internet: a header of a project' (Invoke-InCloud '\app' @('build')) 'greeting.h'
+
+        # OneDrive isn't running.
+        [CloudFolder]::NoInternet = $false
+        Hide-Files
+        [CloudFolder]::Disconnect()
+        Test-NotFetched 'the cloud is away: build' (Invoke-InCloud '' @('main.c', '-o', 'main')) 'main.c'
+        Test-NotFetched 'the cloud is away: run a project' (Invoke-InCloud '\app' @('run')) 'mywc.txt'
+        [CloudFolder]::Connect()
+        Test-Result 'the cloud is back: build' (Invoke-InCloud '' @('main.c', '-o', 'main')) 0
+    } finally {
+        [CloudFolder]::NoInternet = $false
+        [CloudFolder]::Stop()
+    }
+} elseif ((Get-CimInstance Win32_OperatingSystem).ProductType -ne 1) {
+    # Windows Server may not have this part. Everything that users have has it.
+    Write-Host "::warning title=Not tested::files that are only in the cloud: $problem"
+} else { Add-Result 'online only: the stand-in for OneDrive' $false $problem }
 
 # --- Long paths -----------------------------------------------------------------
 Set-Source "$Work\deep.cpp" "#include <windows.h>`n#include <filesystem>`n#include <iostream>`n#include <thread>`nint main() { std::cout << `"deep \n`"; }`n"

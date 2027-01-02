@@ -1,9 +1,11 @@
 //! Folders in which a build fails although nothing is wrong with the code: too long, on a
-//! network path, or without a folder for temporary files. GCC and CMake only show what follows
-//! from that, so mywc names the reason.
+//! network path, in a cloud that can't be reached, or without a folder for temporary files. GCC
+//! and CMake only show what follows from that, so mywc names the reason.
 
+use std::collections::VecDeque;
 use std::ffi::OsString;
 use std::fs::{self, File};
+use std::io::Read;
 use std::path::{Path, PathBuf};
 
 use crate::win;
@@ -23,6 +25,12 @@ const HEADERS_NEED: usize = 130;
 
 /// The longest path that Windows itself can handle for the folder for temporary files.
 const LONGEST_TEMP: usize = 260;
+
+/// After a failed build, mywc looks at this many files and folders at most.
+const MOST_ENTRIES: usize = 5000;
+
+/// It may fetch a file from the cloud then, but only a small one.
+const SMALL: u64 = 1 << 20;
 
 /// The length of a path as Windows counts it.
 fn length(path: &Path) -> usize {
@@ -110,6 +118,72 @@ pub fn too_long(args: &[OsString]) -> Option<String> {
         length(&path),
         path.display()
     ))
+}
+
+/// Before a build: why Windows can't fetch the first of these files that is only in the cloud, if
+/// it can't. GCC says "Invalid argument" then, and CMake takes the file for an empty one. If one
+/// file can be fetched, the others can be too.
+pub fn not_fetched(files: impl IntoIterator<Item = PathBuf>) -> Option<String> {
+    let file = files.into_iter().find(|file| win::is_online_only(file))?;
+    let error = File::open(&file).and_then(|mut open| open.read(&mut [0])).err()?;
+    Some(format!(
+        "{} is only in the cloud, and Windows can't get it now: {error}\nIf it is in OneDrive, check \
+         that OneDrive is running and that there is an internet connection. To have all files on \
+         this PC, right-click their folder and choose \"Always keep on this device\".",
+        file.display()
+    ))
+}
+
+/// The same for the files that gcc gets by name.
+pub fn sources_not_fetched(args: &[OsString]) -> Option<String> {
+    not_fetched(named_files(args))
+}
+
+/// After gcc has failed: the same for what is next to its files, for example headers.
+pub fn headers_not_fetched(args: &[OsString]) -> Option<String> {
+    let includes =
+        args.iter().filter_map(|arg| arg.to_str()?.strip_prefix("-I").map(PathBuf::from));
+    let next_to = named_files(args).into_iter().filter_map(|file| match file.parent()? {
+        here if here.as_os_str().is_empty() => Some(PathBuf::from(".")),
+        folder => Some(folder.to_path_buf()),
+    });
+    // What was built before isn't the reason, and its name would only confuse.
+    let built = |file: &PathBuf| {
+        file.extension().is_some_and(|end| ["exe", "dll", "o", "obj"].iter().any(|b| end == *b))
+    };
+    not_fetched(small_files(next_to.chain(includes).collect()).into_iter().filter(|f| !built(f)))
+}
+
+/// After a project's build has failed: the same for all its files.
+pub fn project_not_fetched(folder: &Path) -> Option<String> {
+    not_fetched(small_files([folder.to_path_buf()].into()))
+}
+
+/// The files of a command line, without the one that gcc writes.
+fn named_files(args: &[OsString]) -> Vec<PathBuf> {
+    let written = args.iter().position(|arg| arg == "-o").map(|at| at + 1);
+    let named = args.iter().enumerate().filter(|(at, _)| Some(*at) != written);
+    named.map(|(_, arg)| PathBuf::from(arg)).filter(|file| file.is_file()).collect()
+}
+
+/// The small files in these folders and below, the nearest ones first.
+fn small_files(mut folders: VecDeque<PathBuf>) -> Vec<PathBuf> {
+    let (mut files, mut seen) = (Vec::new(), 0);
+    while let Some(folder) = folders.pop_front() {
+        for entry in fs::read_dir(folder).into_iter().flatten().flatten() {
+            seen += 1;
+            if seen > MOST_ENTRIES {
+                return files;
+            }
+            let Ok(about) = entry.metadata() else { continue };
+            if about.is_file() && about.len() <= SMALL {
+                files.push(entry.path());
+            } else if about.is_dir() && !entry.file_name().to_string_lossy().starts_with('.') {
+                folders.push_back(entry.path());
+            }
+        }
+    }
+    files
 }
 
 /// Says so if our own folder is so deep that gcc can't open its own headers.
@@ -239,6 +313,26 @@ mod tests {
         assert!(install(129).is_none() && install(130).is_some() != win::long_paths_are_on());
         let endless = |n: usize| is_endless("TMP", &folder(n).join(""));
         assert!(endless(260).is_none() && endless(261).is_some() == win::long_paths_are_on());
+    }
+
+    #[test]
+    fn files_that_may_be_in_the_cloud() {
+        let base = std::env::temp_dir().join(format!("mywc-cloud-{}", std::process::id()));
+        for folder in ["near/deep", ".git"] {
+            fs::create_dir_all(base.join(folder)).unwrap();
+        }
+        for file in ["near/deep/b.h", "near/a.h", "main.c", ".git/config"] {
+            fs::write(base.join(file), "x").unwrap();
+        }
+        File::create(base.join("film")).and_then(|film| film.set_len(SMALL + 1)).unwrap();
+        let found = small_files([base.clone()].into());
+        let wanted = ["main.c", "near/a.h", "near/deep/b.h"].map(|file| base.join(file));
+        assert_eq!(found, wanted);
+        let arg = |file: &str| base.join(file).into_os_string();
+        let args = ["-O2".into(), arg("main.c"), "-o".into(), arg("film"), arg("missing.c")];
+        assert_eq!(named_files(&args), [base.join("main.c")]);
+        assert_eq!(headers_not_fetched(&args).or(project_not_fetched(&base)), None);
+        fs::remove_dir_all(&base).unwrap();
     }
 
     #[test]
