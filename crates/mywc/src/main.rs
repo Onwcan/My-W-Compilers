@@ -8,6 +8,7 @@ mod editors;
 mod explain;
 mod init;
 mod json;
+mod missing;
 mod new;
 mod notices;
 mod pe;
@@ -204,10 +205,15 @@ fn compile(command: Language, args: Vec<OsString>) -> Result<i32> {
     let seen = args::expand_files(&args);
     let language = args::language(command, &seen);
     let mut gcc = args::defaults(&own, &seen, &toolchain.link);
-    gcc.extend(args);
+    let named = args::name_c_files(command, &args);
+    let mixed = named.is_some();
+    gcc.extend(named.unwrap_or(args));
     gcc.extend(args::libraries(language, &seen).into_iter().map(OsString::from));
     args::name_import_libraries(&mut gcc, &seen, &toolchain.library_folders());
     let code = toolchain.compile(language, &gcc)?;
+    if code != 0 && mixed {
+        eprintln!("mywc: {}", explain::C_AND_CPP);
+    }
     let Some(program) = args::output(&seen).filter(|_| code == 0) else { return Ok(code) };
     place::note_hidden(&program);
     if args::shared_runtime(&own, &seen) {

@@ -429,6 +429,70 @@ Set-Source 'lib\one.c' 'int one(void) { return 3; }'
 Build-Lib
 Test-Run 'run: changed library' (Invoke-Proc $mywc @('run', 'lib/main.c', '-Llib', '-lone')) 0 @('one is 3')
 
+# --- Files that come later ----------------------------------------------------
+# The compiler would take them now, so the program in the cache is too old. Each build has to
+# be new exactly once: after that, the program comes from the cache again.
+function Test-Later([string] $Name, [string[]] $Arguments, [string] $Value, [bool] $New = $true) {
+    $before = Get-CachedExe 'main.exe'
+    $r = Invoke-Proc $mywc (@('run') + $Arguments)
+    $after = Get-CachedExe 'main.exe'
+    $null = Invoke-Proc $mywc (@('run') + $Arguments)
+    $again = Get-CachedExe 'main.exe'
+    Add-Result "later: $Name" ($r.Exit -eq 0 -and $r.Out.Trim() -eq "value $Value" -and ($before -ne $after) -eq $New -and $again -eq $after) `
+        "new: $($before -ne $after), then from the cache: $($again -eq $after); $(Format-Run $r)"
+}
+$show = "#include <stdio.h>`nint main(void) { printf(`"value %d\n`", VALUE); return 0; }"
+Set-Source 'later\main.c' "#include `"value.h`"`n$show"
+Set-Source 'later\b\value.h' '#define VALUE 10'
+New-Item -ItemType Directory (Join-Path $Work 'later\a') | Out-Null
+$later = @('later/main.c', '-Ilater/a', '-Ilater\new', '-Ilater/b')
+Test-Later 'the header is in the last folder' $later '10'
+Set-Source 'later\a\other.h' ''
+Set-Source 'later\notes.txt' ''
+Test-Later 'other new files change nothing' $later '10' $false
+Set-Source 'later\new\value.h' '#define VALUE 15'
+Test-Later 'a header in a folder that is new' $later '15'
+Set-Source 'later\a\Value.H' '#define VALUE 20'
+Test-Later 'a header in an earlier folder' $later '20'
+Set-Source 'later\value.h' '#define VALUE 30'
+Test-Later 'a header next to the file' $later '30'
+Remove-Item (Join-Path $Work 'later\value.h')
+Test-Later 'the header is gone again' $later '20'
+Set-Source 'asks\main.c' "#if __has_include(`"config.h`")`n#define VALUE 2`n#else`n#define VALUE 1`n#endif`n$show"
+Test-Later '__has_include without the file' @('asks/main.c') '1'
+Set-Source 'asks\config.h' ''
+Test-Later '__has_include with the file' @('asks/main.c') '2'
+Set-Source 'own\main.c' "#include <limits.h>`n#ifndef VALUE`n#define VALUE 1`n#endif`n$show"
+New-Item -ItemType Directory (Join-Path $Work 'own\a') | Out-Null
+Test-Later 'a standard header' @('own/main.c', '-Iown/a') '1'
+Set-Source 'own\a\limits.h' "#define VALUE 2`n#include_next <limits.h>"
+Test-Later 'a header of the user instead' @('own/main.c', '-Iown/a') '2'
+$file = Join-Path $Work 'own\a\limits.h'
+$time = (Get-Item $file).LastWriteTimeUtc
+Set-Source 'own\a\limits.h' "#define VALUE 3`n#include_next <limits.h>"
+(Get-Item $file).LastWriteTimeUtc = $time
+Test-Later 'other text, but the same size and time' @('own/main.c', '-Iown/a') '3'
+# GCC doesn't say that the assembler reads a file, so this one is built every time.
+Set-Source 'data\main.c' "#include <stdio.h>`n__asm__(`".data\ndata: .globl data\n.incbin \`"data/data.txt\`"\n.byte 0\n.text`");`nextern char data[];`nint main(void) { puts(data); return 0; }"
+foreach ($text in 'one', 'two') {
+    Set-Source 'data\data.txt' $text
+    Test-Run "later: .incbin, $text" (Invoke-Proc $mywc @('run', 'data/main.c')) 0 @($text)
+}
+
+# --- C and C++ files together -------------------------------------------------
+# mywc takes .c files for C, as gcc does. mywcpp takes them for C++, as g++ does.
+Set-Source 'mixed\util.c' 'int answer(void) { int class = 42; return class; }'
+Set-Source 'mixed\main.cpp' "#include <iostream>`nextern `"C`" int answer(void);`nint main() { std::cout << `"answer `" << answer() << std::endl; }"
+foreach ($files in @(@('mixed/main.cpp', 'mixed/util.c'), @('mixed/util.c', 'mixed/main.cpp'))) {
+    $r = Invoke-Proc $mywc ($files + @('-o', 'mixed/app'))
+    if ($r.Exit -eq 0) { $r = Invoke-Proc (Join-Path $Work 'mixed\app.exe') @() }
+    Test-Run "$($files[0]) first: C stays C" $r 0 @('answer 42')
+}
+Test-Run 'run: C and C++ files' (Invoke-Proc $mywc @('run', 'mixed/*.c*')) 0 @('answer 42')
+Test-Run 'mywcpp: every file is C++' (Invoke-Proc $mywcpp @('mixed/main.cpp', 'mixed/util.c', '-o', 'mixed/app')) 1 @() @('util.c', 'error')
+Set-Source 'mixed\plain.cpp' 'int answer(void); int main() { return answer(); }'
+Test-Run 'C and C++ files without extern "C"' (Invoke-Proc $mywc @('mixed/plain.cpp', 'mixed/util.c', '-o', 'mixed/app')) 1 @() @('undefined reference', 'has extern "C" in front')
+
 Test-Run 'run --time' (Invoke-Proc $mywc @('run', '--time', 'hello.c')) 0 @('hello from C') @('CPU time', 'peak memory')
 Test-Run 'run --fast' (Invoke-Proc $mywc @('run', '--fast', 'hello.c')) 0 @('hello from C')
 Test-Run 'run: reading past a vector' (Invoke-Proc $mywc @('run', 'bounds.cpp')) 0 @('read 0')

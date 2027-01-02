@@ -142,7 +142,8 @@ mywcpp run main.cpp
 `run` builds into a hidden cache, skips the build when nothing changed, passes
 arguments (after `--`) and input through to the program, and explains crashes instead
 of printing a bare exit code. `run --debug` and `run --fast` choose how the program is
-built, and `run --time` shows its time and memory.
+built, and `run --time` shows its time and memory. A new header counts as a change too, if the
+compiler would take it now instead of another one.
 
 `mywc watch main.c` builds and runs again after every change of the file or its headers. It
 ends the old program first, together with everything that program has started, and it starts
@@ -150,6 +151,10 @@ nothing while the code has errors. Ctrl+C ends it.
 
 `mywc gdb main.exe` starts the toolchain's gdb. Build with `-g` first; if you forgot it, `mywc`
 says so.
+
+`mywc main.cpp util.c` builds the `.c` file as C and the other one as C++, as `gcc` does. C++ code
+needs `extern "C"` in front of the declaration of a C function. `mywcpp` builds all of them as
+C++, as `g++` does. With `-x`, you decide.
 
 ### DLLs
 
@@ -262,7 +267,10 @@ mywc sign on               # from now on, every build is signed (off: no more)
   signature, and `run` builds often.
 - `--mywc-no-sign` leaves one build unsigned.
 - `--mywc-timestamp=URL` adds a time stamp, so that the signature of a program you share stays
-  valid after your certificate ends. The issuer of your certificate has the address for it.
+  valid after your certificate ends. The issuer of your certificate has the address for it. If
+  the server doesn't answer, `mywc` says so and ends with an error.
+- In a project, `mywc build` signs again if you chose another certificate or ask for a time
+  stamp, also when there is nothing to compile. It leaves signatures alone that aren't from it.
 
 ### VS Code
 

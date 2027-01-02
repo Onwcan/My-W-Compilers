@@ -191,10 +191,35 @@ jobs:
           tar -xf (Get-Item "$env:RUNNER_TEMP\zip\*.zip").FullName -C "$env:RUNNER_TEMP\my programs"
           ./packaging/setup/make-setup.ps1 -Folder "$env:RUNNER_TEMP\my programs\My_W_Compilers" -Out "$env:RUNNER_TEMP\out"
 
+      # For the test of real updates. The checksums stand here, so that nobody can exchange a file
+      # on a release page and nobody notices.
+      - name: Get installers of earlier versions
+        id: earlier
+        if: ${{ !cancelled() && steps.installer.outcome == 'success' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          $folder = (New-Item -ItemType Directory "$env:RUNNER_TEMP\earlier").FullName
+          $files = @{
+            'v0.3.0' = 'b856c216a6859614878e4f0accf4228ce31ff5e46981177e4e729b168496f85a'
+            'v0.2.0' = 'ea20b8127ec1bb48016bd5ac84679fce4698aa85d8b2d93bb4b5ca827973f8df'
+          }
+          foreach ($version in $files.Keys) {
+            gh release download $version --dir $folder --pattern '*-x64-setup.exe'
+            if ($LASTEXITCODE) { throw "can't download the installer of $version" }
+            $hash = (Get-FileHash "$folder\My_W_Compilers-$($version.Substring(1))-x64-setup.exe").Hash
+            if ($hash -ne $files[$version]) { throw "the installer of $version has another checksum: $hash" }
+          }
+
       - name: Test the installer and install.ps1
+        if: ${{ !cancelled() && steps.installer.outcome == 'success' }}
+        env:
+          EARLIER: ${{ steps.earlier.outcome == 'success' && format('{0}/earlier', runner.temp) || '' }}
         run: >-
           ./tests/test-setup.ps1 -Setup (Get-Item "$env:RUNNER_TEMP\out\*-setup.exe").FullName
           -Folder "$env:RUNNER_TEMP\my programs\My_W_Compilers" -Work "$env:RUNNER_TEMP\test-work"
+          -Earlier $env:EARLIER
 
       # Fails if a program or DLL in there isn't explained in packaging/shipped-files.txt.
       - name: List all shipped files

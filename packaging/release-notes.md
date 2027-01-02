@@ -38,6 +38,9 @@ Programs that you build have no signature in either version, so Smart App Contro
 - **`-lNAME` finds a DLL's import library.** Before, you had to name the file.
 - **Atomic variables of 16 bytes** link without an extra option.
 - **`mywc gdb`** says so if a program was built without `-g`.
+- **`mywc run` and `mywc watch` notice a new header** that the compiler would now find first, for example in an earlier `-I` folder. Before, `run` could start the old program.
+- **`mywc main.cpp util.c` builds the `.c` file as C,** as `gcc` does. Before, it became C++. C++ code needs `extern "C"` in front of the declaration of a C function. `mywcpp` still builds all of them as C++.
+- **Signing in projects:** `mywc build` signs again after you chose another certificate or asked for a time stamp, also when there is nothing to compile. If the time stamp server doesn't answer, the build ends with an error.
 
 ### Install
 
@@ -54,7 +57,7 @@ Windows SmartScreen warns about new programs that aren't signed, so it can ask b
 
 **From 0.2.0 or newer:** run `mywc update`. If you used the zip, it shows you where the new one is.
 
-Nothing else is needed: no WSL, MSYS2, Visual Studio or runtime DLLs.
+Nothing else is needed: no WSL, MSYS2, Visual Studio or runtime DLLs. Only projects (`mywc new`, `build`, `test`) use CMake and Ninja. If you don't have them, the first project asks before it downloads the official versions from GitHub (54 MB).
 
 ### What's in it
 

@@ -8,10 +8,13 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use crate::args::Result;
+use crate::missing::{self, Names};
 use crate::win;
 
 const RECORD: &str = "build.txt";
-const RECORD_FORMAT: &str = "mywc-cache 1";
+/// Starts the lines of the record with a folder and the names that weren't in it.
+const MISSING: &str = "missing ";
+const RECORD_FORMAT: &str = "mywc-cache 2";
 
 /// When the cache is bigger than this, the programs that weren't used for the longest
 /// time are deleted.
@@ -81,8 +84,86 @@ fn content_hash(path: &Path) -> io::Result<String> {
     Ok(Hash::new().add(&fs::read(path)?).hex())
 }
 
+/// A file that a program was built from, as it was then.
+struct Known {
+    size: u64,
+    time: u128,
+    /// The time of the last change of any kind. It tells when a program has written the file and
+    /// then put `time` back. 0 if the drive has none.
+    changed: i64,
+    hash: String,
+    path: PathBuf,
+}
+
+impl Known {
+    fn new(path: &Path) -> io::Result<Known> {
+        let (size, time, changed) = Known::look(path)?;
+        Ok(Known { size, time, changed, hash: content_hash(path)?, path: path.into() })
+    }
+
+    fn look(path: &Path) -> io::Result<(u64, u128, i64)> {
+        let (meta, changed) = win::last_change(path)?;
+        let time = meta.modified()?.duration_since(UNIX_EPOCH).unwrap_or_default();
+        Ok((meta.len(), time.as_nanos(), changed))
+    }
+
+    /// Reads the file only if its times have changed. A file that was only touched still counts
+    /// as the same.
+    fn is_same(&self) -> bool {
+        Known::look(&self.path).is_ok_and(|(size, time, changed)| {
+            let same_times = (time, changed) == (self.time, self.changed);
+            let same = || content_hash(&self.path).is_ok_and(|hash| hash == self.hash);
+            size == self.size && (same_times || same())
+        })
+    }
+
+    fn read(line: &str) -> Option<Known> {
+        let mut fields = line.splitn(5, ' ');
+        Some(Known {
+            size: fields.next()?.parse().ok()?,
+            time: fields.next()?.parse().ok()?,
+            changed: fields.next()?.parse().ok()?,
+            hash: fields.next()?.into(),
+            path: fields.next()?.into(),
+        })
+    }
+}
+
+/// What a program was built from.
+struct Record {
+    /// Stands for the compiler and its command line.
+    key: String,
+    /// Size and time of the exe.
+    exe: String,
+    files: Vec<Known>,
+    missing: Names,
+}
+
+impl Record {
+    fn read(text: &str) -> Option<Record> {
+        let mut lines = text.lines();
+        if lines.next()? != RECORD_FORMAT {
+            return None;
+        }
+        let (key, exe) = (lines.next()?.into(), lines.next()?.into());
+        let mut record = Record { key, exe, files: Vec::new(), missing: Names::new() };
+        for line in lines {
+            if let Some(line) = line.strip_prefix(MISSING) {
+                // No name on Windows has this character.
+                let mut names = line.split('|');
+                let folder = PathBuf::from(names.next()?);
+                record.missing.insert(folder, names.map(String::from).collect());
+            } else {
+                record.files.push(Known::read(line)?);
+            }
+        }
+        Some(record)
+    }
+}
+
 /// One program's folder in the cache. The exe always keeps the same path, because
 /// Windows Firewall remembers its answers by path.
+#[derive(Clone)]
 pub struct Program {
     pub dir: PathBuf,
     pub exe: PathBuf,
@@ -98,44 +179,24 @@ impl Program {
     /// Whether the exe is there and was built from exactly the same things. `key` stands
     /// for the compiler and its command line.
     pub fn is_fresh(&self, key: &str) -> bool {
-        self.check(key).unwrap_or(false)
+        let exe = state(&self.exe).map(|(size, time)| format!("{size} {time}"));
+        self.read_record().is_some_and(|record| {
+            record.key == key
+                && exe.is_ok_and(|exe| exe == record.exe)
+                && record.files.iter().all(Known::is_same)
+                && missing::appeared(&record.missing).is_empty()
+        })
     }
 
-    fn check(&self, key: &str) -> Option<bool> {
-        let record = fs::read_to_string(self.dir.join(RECORD)).ok()?;
-        let mut lines = record.lines();
-        if lines.next()? != RECORD_FORMAT || lines.next()? != key {
-            return Some(false);
-        }
-        let (size, time) = state(&self.exe).ok()?;
-        if lines.next()? != format!("{size} {time}") {
-            return Some(false);
-        }
-        for line in lines {
-            if let Some(path) = line.strip_prefix("absent ") {
-                if Path::new(path).exists() {
-                    return Some(false);
-                }
-                continue;
-            }
-            let mut fields = line.splitn(4, ' ');
-            let (size, time) = (fields.next()?, fields.next()?);
-            let (hash, path) = (fields.next()?, Path::new(fields.next()?));
-            let now = state(path).ok()?;
-            let same_time = now.1.to_string() == time;
-            // A file that was only touched still counts as unchanged.
-            if now.0.to_string() != size || (!same_time && content_hash(path).ok()? != hash) {
-                return Some(false);
-            }
-        }
-        Some(true)
+    fn read_record(&self) -> Option<Record> {
+        Record::read(&fs::read_to_string(self.dir.join(RECORD)).ok()?)
     }
 
-    /// Remembers what the exe was built from. `started` is when the build began: if a
-    /// file changed after that, nobody knows which version the compiler saw, so nothing
-    /// is recorded and the next run builds again.
-    pub fn record(&self, key: &str, files: &[PathBuf], absent: &[PathBuf], started: SystemTime) {
-        if let Some(text) = self.describe(key, files, absent, started) {
+    /// Remembers what the exe was built from: `files`, and that nothing of `missing` was
+    /// there. `started` is when the build began: if a file changed after that, nobody knows
+    /// which version the compiler saw, so nothing is recorded and the next run builds again.
+    pub fn record(&self, key: &str, files: &[PathBuf], missing: &Names, started: SystemTime) {
+        if let Some(text) = self.describe(key, files, missing, started) {
             // Without a record the next run just builds again. On a full disk, the first part
             // of one can stay, and that would look like a complete record with fewer files.
             if fs::write(self.dir.join(RECORD), text).is_err() {
@@ -148,7 +209,7 @@ impl Program {
         &self,
         key: &str,
         files: &[PathBuf],
-        absent: &[PathBuf],
+        missing: &Names,
         started: SystemTime,
     ) -> Option<String> {
         // File times are up to 16 ms behind the precise clock.
@@ -156,24 +217,28 @@ impl Program {
         let (size, time) = state(&self.exe).ok()?;
         let mut text = format!("{RECORD_FORMAT}\n{key}\n{size} {time}\n");
         for file in files {
-            let (size, time) = state(file).ok()?;
+            let Known { size, time, changed, hash, path } = Known::new(file).ok()?;
             if time >= limit.as_nanos() {
                 return None;
             }
-            let hash = content_hash(file).ok()?;
-            writeln!(text, "{size} {time} {hash} {}", file.to_str()?).ok()?;
+            writeln!(text, "{size} {time} {changed} {hash} {}", path.to_str()?).ok()?;
         }
-        for file in absent {
-            writeln!(text, "absent {}", file.to_str()?).ok()?;
+        for (folder, names) in missing {
+            let names: Vec<&str> = names.iter().map(String::as_str).collect();
+            writeln!(text, "{MISSING}{}|{}", folder.to_str()?, names.join("|")).ok()?;
         }
         Some(text)
     }
 
     /// The files in the record.
     pub fn files(&self) -> Vec<PathBuf> {
-        let record = fs::read_to_string(self.dir.join(RECORD)).unwrap_or_default();
-        let files = record.lines().skip(3).filter(|line| !line.starts_with("absent "));
-        files.filter_map(|line| line.splitn(4, ' ').nth(3)).map(PathBuf::from).collect()
+        let files = self.read_record().map(|record| record.files).unwrap_or_default();
+        files.into_iter().map(|file| file.path).collect()
+    }
+
+    /// Files that have come since the build and would change its result.
+    pub fn appeared(&self) -> Vec<PathBuf> {
+        self.read_record().map(|record| missing::appeared(&record.missing)).unwrap_or_default()
     }
 
     /// Forgets the record, so that a failed build can't leave an old one behind.
@@ -378,11 +443,12 @@ mod tests {
         let program = program(&temp.0, "0123456789abcdef");
         let source = temp.0.join("my main.c");
         let missing = temp.0.join("config.h");
+        let names = Names::from([(temp.0.clone(), ["config.h".to_string()].into())]);
         fs::write(&source, "int main;").unwrap();
         set_age(&source, 60);
         assert!(!program.is_fresh("key"));
         let record = || {
-            program.record("key", from_ref(&source), from_ref(&missing), SystemTime::now());
+            program.record("key", from_ref(&source), &names, SystemTime::now());
         };
         record();
         assert!(program.is_fresh("key"));
@@ -397,8 +463,17 @@ mod tests {
         assert!(program.is_fresh("key"));
         assert_eq!(program.files(), from_ref(&source));
 
+        // Same size, other content, and somebody puts the old time back.
+        let time = fs::metadata(&source).unwrap().modified().unwrap();
+        fs::write(&source, "int main;").unwrap();
+        fs::File::options().write(true).open(&source).unwrap().set_modified(time).unwrap();
+        assert!(!program.is_fresh("key"));
+        record();
+        assert!(program.is_fresh("key") && program.appeared().is_empty());
+
         fs::write(&missing, "").unwrap(); // a file appears that wasn't there
         assert!(!program.is_fresh("key"));
+        assert_eq!(program.appeared(), from_ref(&missing));
         fs::remove_file(&missing).unwrap();
         assert!(program.is_fresh("key"));
 
@@ -416,7 +491,7 @@ mod tests {
         let source = temp.0.join("main.c");
         let started = SystemTime::now();
         fs::write(&source, "int main;").unwrap();
-        program.record("key", &[source], &[], started);
+        program.record("key", &[source], &Names::new(), started);
         assert!(!program.is_fresh("key"));
     }
 

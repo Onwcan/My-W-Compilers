@@ -84,6 +84,15 @@ A part of My_W_Compilers is missing. A virus scanner may have removed it. Run: m
 pub const NOT_SIGNED: &str = "\
 this program isn't signed, so Smart App Control may block it";
 
+/// Shown when a build with C and C++ files fails.
+pub const C_AND_CPP: &str = "\
+this builds the .c files as C and the others as C++. C++ code can call a C function only if
+its declaration has extern \"C\" in front. To build everything as C++: mywcpp";
+
+/// Shown when a project has signed a program by itself.
+pub const OTHER_SIGNATURE: &str = "\
+has a signature that isn't from mywc, so mywc leaves it as it is";
+
 /// Shown when CMake can't set up a project.
 pub const SET_UP_FAILED: &str = "\
 CMake can't set up this project, so nothing was built. The messages above say why. To see

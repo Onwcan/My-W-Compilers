@@ -5,14 +5,17 @@
 //! without this.
 
 use std::ffi::{c_char, c_void, CStr, OsStr};
+use std::fs::File;
 use std::io;
 use std::os::windows::ffi::OsStrExt;
+use std::os::windows::fs::OpenOptionsExt;
+use std::os::windows::io::AsRawHandle;
 use std::path::Path;
 use std::ptr::{null, null_mut};
 use std::time::Duration;
 
 use crate::args::Result;
-use crate::pe;
+use crate::{pe, win};
 
 const LOAD_LIBRARY_SEARCH_SYSTEM32: u32 = 0x800;
 
@@ -146,6 +149,7 @@ type CertGetNameStringW =
     unsafe extern "system" fn(*const CertContext, u32, u32, *const c_void, *mut u16, u32) -> u32;
 type CertVerifyTimeValidity = unsafe extern "system" fn(*const u32, *const CertInfo) -> i32;
 
+type ImageRemoveCertificate = unsafe extern "system" fn(Handle, u32) -> i32;
 type SignerSignEx2 = unsafe extern "system" fn(
     u32,
     *const SubjectInfo,
@@ -431,6 +435,30 @@ pub fn sign(certificate: &Certificate, file: &Path, timestamp: Option<&str>) -> 
             return Ok(());
         }
         return Err(explain(result));
+    }
+}
+
+/// Takes the signature out of a program or DLL. The rest of the file stays the same.
+pub fn remove_signature(file: &Path) -> Result<()> {
+    let imagehlp = Library::load("imagehlp.dll")?;
+    // SAFETY: the type is the one that Microsoft documents for this function.
+    let remove: ImageRemoveCertificate = unsafe { imagehlp.function(c"ImageRemoveCertificate")? };
+    let mut tries = 0;
+    loop {
+        // Nobody else may have the file open meanwhile.
+        let open = File::options().read(true).write(true).share_mode(0).open(file);
+        let error = match open {
+            // SAFETY: `open` is a file that stays open until the call ends.
+            Ok(open) if unsafe { remove(open.as_raw_handle(), 0) } != 0 => return Ok(()),
+            Ok(_) => io::Error::last_os_error(),
+            Err(e) => e,
+        };
+        // An antivirus scan can hold a new file for a moment.
+        if error.raw_os_error() != Some(win::ERROR_IN_USE) || tries == 40 {
+            return Err(format!("can't remove the signature of {}: {error}", file.display()));
+        }
+        tries += 1;
+        std::thread::sleep(Duration::from_millis(50));
     }
 }
 

@@ -5,20 +5,19 @@
 //! the compiler, so that CMake finds the other tools next to gcc, and its throw-away test
 //! programs never get signed.
 
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 use std::ffi::OsString;
 use std::fs::{self, File, TryLockError};
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::time::SystemTime;
 
 use crate::args::{self, Own, Result};
 use crate::json::Json;
 use crate::start::{self, Output};
 use crate::toolchain::Toolchain;
 use crate::tools::{self, Tools};
-use crate::{editors, explain, new, pe, place, run, sign, win};
+use crate::{cache, certificates, editors, explain, new, pe, place, run, sign, win};
 
 /// Everything that is built, below the project's folder. No other tool uses this name:
 /// Visual Studio, for example, puts its own files into out/build.
@@ -33,8 +32,11 @@ const STAMP_FORMAT: &str = "mywc-build 1";
 /// The last line of a stamp, once CMake has finished.
 const STAMP_DONE: &str = "done\n";
 
-/// Its time says when the programs last got their DLLs and signatures.
+/// What mywc did with each program after it was linked.
 const FINISHED: &str = "mywc-finished.txt";
+const FINISHED_FORMAT: &str = "mywc-finished 2";
+/// Stands for a signature that isn't from mywc.
+const OTHER_SIGNER: &str = "other";
 const TEST_RESULTS: &str = "mywc-tests.xml";
 
 /// Variables that CMake reads when it sets up a project.
@@ -217,6 +219,39 @@ pub struct Project {
     folder: PathBuf,
     toolchain: Toolchain,
     tools: Tools,
+}
+
+/// A program or DLL that has everything it needs outside of the toolchain.
+#[derive(Debug, Default, PartialEq, Eq)]
+struct Finished {
+    /// Size and time of the file. If they are different now, it was linked again.
+    state: (u64, u128),
+    /// The thumbprint of the certificate that mywc has signed it with, or nothing.
+    signer: String,
+    /// The server that its time stamp is from, or nothing.
+    server: String,
+}
+
+fn read_finished(text: &str) -> BTreeMap<PathBuf, Finished> {
+    let entry = |line: &str| {
+        let mut fields = line.splitn(5, '\t');
+        let mut next = || fields.next();
+        let state = (next()?.parse().ok()?, next()?.parse().ok()?);
+        let (signer, server) = (next()?.into(), next()?.into());
+        Some((next()?.into(), Finished { state, signer, server }))
+    };
+    match text.split_once('\n') {
+        Some((FINISHED_FORMAT, entries)) => entries.lines().filter_map(entry).collect(),
+        _ => BTreeMap::new(),
+    }
+}
+
+fn finished_text(all: &BTreeMap<PathBuf, Finished>) -> String {
+    let mut text = format!("{FINISHED_FORMAT}\n");
+    for (file, Finished { state: (size, time), signer, server }) in all {
+        text.push_str(&format!("{size}\t{time}\t{signer}\t{server}\t{}\n", file.display()));
+    }
+    text
 }
 
 impl Project {
@@ -698,38 +733,93 @@ impl Project {
             );
         }
         let note = self.folder.join(FINISHED);
-        let used = certificate.as_deref().unwrap_or("no signature");
-        let last = fs::read_to_string(&note).is_ok_and(|text| text == used);
+        let old = fs::read_to_string(&note).unwrap_or_default();
+        let mut all = read_finished(&old);
+        // mywc 0.3.0 wrote only the certificate, after it had signed everything.
         let time = |file: &Path| fs::metadata(file).and_then(|m| m.modified()).ok();
-        let since = time(&note).filter(|_| last).unwrap_or(SystemTime::UNIX_EPOCH);
+        let old_signer = Some(old).filter(|old| old.len() == 40).zip(time(&note));
+        let save = |all: &BTreeMap<PathBuf, Finished>| {
+            fs::write(&note, finished_text(all))
+                .map_err(|e| format!("can't write {}: {e}", note.display()))
+        };
+        let mut result = Ok(());
         for target in targets.iter().filter(|t| t.kind != Kind::Other) {
-            if time(&target.file).is_none_or(|time| time < since) {
-                continue;
-            }
-            for name in self.toolchain.copy_runtime(&target.file)? {
-                eprintln!("mywc: copied {name} next to {}", target.file.display());
-            }
-            let Some(certificate) = certificate.as_deref() else { continue };
-            if pe::is_signed(&target.file) {
-                continue;
-            }
-            match sign::sign(&target.file, certificate, own.timestamp.as_deref()) {
-                Ok(()) => {}
-                // An error, so that nobody shares the program and thinks that it is signed.
-                Err(e) if self.request.verb == Verb::Build => {
-                    return Err(format!(
-                        "{} is built, but not signed: {e}\nTo build without a signature: \
-                         --mywc-no-sign, or for all builds: mywc sign off",
-                        target.file.display()
-                    ))
+            let file = &target.file;
+            let Ok(state) = cache::state(file) else { continue }; // not built
+            if all.get(file).is_none_or(|done| done.state != state) {
+                for name in self.toolchain.copy_runtime(file)? {
+                    eprintln!("mywc: copied {name} next to {}", file.display());
                 }
-                Err(e) => {
-                    eprintln!("mywc: {}: {e}", explain::NOT_SIGNED);
-                    return Ok(()); // so that the next run tries again
-                }
+                let signer = match &old_signer {
+                    Some((signer, end)) if time(file) <= Some(*end) && pe::is_signed(file) => {
+                        signer
+                    }
+                    _ => "",
+                };
+                all.insert(
+                    file.clone(),
+                    Finished { state, signer: signer.into(), ..<_>::default() },
+                );
+            }
+            let Some(done) = all.get_mut(file).filter(|_| result.is_ok()) else { continue };
+            result = self.sign(file, done, certificate.as_deref());
+            if done.state != state {
+                // At once: without this note, mywc wouldn't know its own signature again.
+                save(&all)?;
             }
         }
-        fs::write(&note, used).map_err(|e| format!("can't write {}: {e}", note.display()))
+        save(&all)?;
+        match result {
+            // An error, so that nobody shares the program and thinks that it is signed.
+            Err(e) if self.request.verb == Verb::Build => Err(e),
+            Err(e) => {
+                eprintln!("mywc: {}: {e}", explain::NOT_SIGNED);
+                Ok(()) // the next run tries again
+            }
+            Ok(()) => Ok(()),
+        }
+    }
+
+    /// Gives a program or DLL the signature that this build wants, also if nothing was linked
+    /// again. Changes only signatures that are from mywc: a project can sign by itself.
+    fn sign(&self, file: &Path, done: &mut Finished, certificate: Option<&str>) -> Result<()> {
+        let server = self.request.own.timestamp.as_deref();
+        let build = self.request.verb == Verb::Build;
+        match certificate {
+            Some(wanted) => {
+                if done.signer == wanted && server.is_none_or(|server| server == done.server) {
+                    return Ok(());
+                }
+                let first = done.signer.is_empty();
+                if done.signer == OTHER_SIGNER || first && pe::is_signed(file) {
+                    if first || server.is_some() {
+                        eprintln!("mywc: {} {}", file.display(), explain::OTHER_SIGNATURE);
+                    }
+                    done.signer = OTHER_SIGNER.into();
+                    return Ok(());
+                }
+                sign::sign(file, wanted, server).map_err(|e| match build {
+                    true => format!(
+                        "{} is built, but {}: {e}\nTo build without a signature: --mywc-no-sign, \
+                         or for all builds: mywc sign off",
+                        file.display(),
+                        if first { "not signed" } else { "still has its old signature" }
+                    ),
+                    false => e,
+                })?;
+                done.signer = wanted.into();
+                done.server = server.unwrap_or_default().into();
+            }
+            // "run" doesn't sign on most PCs, but it leaves the signature of a build alone.
+            None if build && !["", OTHER_SIGNER].contains(&&*done.signer) => {
+                certificates::remove_signature(file)?;
+                done.signer.clear();
+                done.server.clear();
+            }
+            None => return Ok(()),
+        }
+        done.state = cache::state(file).map_err(|e| format!("lost {}: {e}", file.display()))?;
+        Ok(())
     }
 
     /// Everything up to the finished program that `run` and `watch` start, or an exit code.
@@ -1044,6 +1134,20 @@ mod tests {
 
     fn parse(verb: Verb, args: &[&str]) -> Result<Request> {
         Request::parse(verb, os(args))
+    }
+
+    #[test]
+    fn remembers_what_it_has_signed() {
+        let done = |signer: &str| Finished {
+            state: (5, 7),
+            signer: signer.into(),
+            server: "http://x/y z".into(),
+        };
+        let all =
+            BTreeMap::from([("a b.exe".into(), done("AB")), ("c.dll".into(), Finished::default())]);
+        assert_eq!(read_finished(&finished_text(&all)), all);
+        // mywc 0.3.0 wrote only the certificate.
+        assert!(read_finished("AB").is_empty() && read_finished("").is_empty());
     }
 
     #[test]

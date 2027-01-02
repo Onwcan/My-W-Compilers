@@ -136,6 +136,44 @@ try {
     Test-Mywc 'several certificates: mywc asks which one' 1 @('several certificates', $rsa, $ecc) @('sign', 'on')
     Test-Mywc 'choosing one' 0 @('mywc test ecc') @('sign', 'on', $ecc.Substring(0, 8).ToLower())
     Test-Build 'an ECC key' @('hello.c', '-o', 'hello') 'hello.exe' 'CN=mywc test ecc'
+
+    # --- Projects -------------------------------------------------------------
+    # Nothing is linked again here, so only mywc itself can bring the signature up to date.
+    Test-Mywc 'CMake and Ninja' 0 @() @('tools', 'install')
+    Test-Mywc 'a project' 0 @() @('new', 'app')
+    Set-Location "$Work\app"
+    $app = 'out\mywc\debug\app.exe'
+    function Test-Project([string] $Name, [string[]] $Arguments, [string] $Signer, [string] $Has = 'no work to do', [int] $Exit = 0) {
+        $before = if (Test-Path "$Work\app\$app") { (Get-Item "$Work\app\$app").LastWriteTimeUtc.Ticks } else { 0 }
+        $r = Invoke-Mywc @Arguments
+        $now = Get-Signer "app\$app"
+        $changed = $before -ne (Get-Item "$Work\app\$app").LastWriteTimeUtc.Ticks
+        Add-Result "project: $Name" ($r.Exit -eq $Exit -and $now -ceq $Signer -and $r.Text.Contains($Has)) "$($r.Show); signer: $now; expected: $Signer; file changed: $changed"
+        $changed
+    }
+    $null = Test-Project 'the chosen certificate' @('build') 'CN=mywc test ecc' 'Linking'
+    $changed = Test-Project 'signed already' @('build') 'CN=mywc test ecc'
+    Add-Result 'project: no second signature' (-not $changed) "changed: $changed"
+    $null = Test-Project 'a time stamp later' @('build', "--mywc-timestamp=$url") 'CN=mywc test ecc; time stamp of CN=mywc test time'
+    $changed = Test-Project 'the time stamp stays' @('build') 'CN=mywc test ecc; time stamp of CN=mywc test time'
+    Add-Result 'project: no signature for that' (-not $changed) "changed: $changed"
+    $null = Test-Project 'no answer from the server' @('build', '--mywc-timestamp=http://127.0.0.1:9/') 'CN=mywc test ecc; time stamp of CN=mywc test time' 'still has its old signature: the server for time stamps' 1
+    Test-Mywc 'another certificate' 0 @('mywc test rsa') @('sign', 'on', $rsa)
+    $null = Test-Project 'another certificate' @('build') 'CN=mywc test rsa'
+    $r = Invoke-Mywc run
+    Add-Result 'project: run leaves the signature' ($r.Exit -eq 0 -and $r.Text.Contains('Hello') -and (Get-Signer "app\$app") -eq 'CN=mywc test rsa') "$($r.Show); $(Get-Signer "app\$app")"
+    $null = Test-Project '--mywc-no-sign' @('build', '--mywc-no-sign') 'not signed'
+    $r = Invoke-Mywc run
+    Add-Result 'project: runs without its signature' ($r.Exit -eq 0 -and $r.Text.Contains('Hello')) $r.Show
+    $null = Test-Project 'and with a signature again' @('build') 'CN=mywc test rsa'
+    # As if the project signs by itself: mywc must not replace that.
+    $own = New-TestCertificate 'own'
+    $null = Set-AuthenticodeSignature -FilePath "$Work\app\$app" -Certificate (Get-Item "Cert:\CurrentUser\My\$own") -HashAlgorithm SHA256
+    $null = Test-Project 'a signature that is not from mywc' @('build') 'CN=mywc test own' "isn't from mywc"
+    $null = Test-Project 'it stays' @('build', '--mywc-no-sign') 'CN=mywc test own'
+    Set-Location $Work
+    Test-Mywc 'back to the other one' 0 @('mywc test ecc') @('sign', 'on', $ecc)
+
     Remove-TestCertificate $ecc
     Test-Mywc 'the certificate is gone' 1 @('hello.exe is built, but not signed', "isn't on this PC now", 'mywc sign off') @('hello.c', '-o', 'hello')
     Test-Mywc 'doctor: the certificate is gone' 1 @("mywc can't sign what it builds") @('doctor')

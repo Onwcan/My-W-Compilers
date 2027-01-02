@@ -6,7 +6,8 @@
 .DESCRIPTION
   Made for CI and for a PC that is there only for tests (test-release.ps1): it installs My_W_Compilers for the current user, changes the user's PATH, and
   puts both back at the end. It stops if My_W_Compilers is installed already. Only
-  "mywc update" opens a window, which shows its progress. Exits with 1 if a test fails. Works in Windows PowerShell 5.1 and PowerShell 7.
+  "mywc update" opens a window, which shows its progress. With -Earlier, it also installs
+  versions that are published already, and lets them update themselves to this one. Exits with 1 if a test fails. Works in Windows PowerShell 5.1 and PowerShell 7.
 
 .PARAMETER Setup
   My_W_Compilers-<version>-x64-setup.exe.
@@ -17,6 +18,9 @@
 .PARAMETER Work
   Gets the log files of the installer, and a copy of the uninstaller.
 
+.PARAMETER Earlier
+  A folder with installers of earlier versions, as they are on the release pages.
+
 .PARAMETER Summary
   A Markdown file for the results. Default: the summary of the GitHub Actions run, if any.
 #>
@@ -24,6 +28,7 @@ param(
     [Parameter(Mandatory = $true)] [string] $Setup,
     [Parameter(Mandatory = $true)] [string] $Folder,
     [Parameter(Mandatory = $true)] [string] $Work,
+    [string] $Earlier,
     [string] $Summary = $env:GITHUB_STEP_SUMMARY
 )
 
@@ -32,6 +37,9 @@ Set-StrictMode -Version 2
 
 $Setup = (Resolve-Path $Setup).Path
 $Folder = (Resolve-Path $Folder).Path.TrimEnd('\')
+$version = (Get-Item $Setup).Name -replace '^My_W_Compilers-(.+)-x64-setup\.exe$', '$1'
+$earlierSetups = @(if ($Earlier) { Get-ChildItem (Resolve-Path $Earlier).Path -Filter 'My_W_Compilers-*-x64-setup.exe' | Sort-Object Name })
+if ($Earlier -and -not $earlierSetups) { throw "there is no installer in $Earlier" }
 $Work = (New-Item -ItemType Directory -Force $Work).FullName
 $installed = "$env:LOCALAPPDATA\Programs\My_W_Compilers"
 $kept = "$env:LOCALAPPDATA\My_W_Compilers"
@@ -90,6 +98,34 @@ function Get-Files([string] $Root) {
     $files = @{}
     Get-ChildItem $Root -Recurse -File -Force | ForEach-Object { $files[$_.FullName.Substring($Root.Length + 1)] = $_ }
     $files
+}
+
+# What the fake GitHub says: the newest version, and the SHA-256 of its installer.
+function Set-Newest([string] $Version, [string] $Hash) {
+    $list = '[{"tag_name":"vVERSION","draft":false,"prerelease":false,"assets":[{"name":"My_W_Compilers-VERSION-x64-setup.exe","digest":"sha256:HASH"}]}]'
+    [IO.File]::WriteAllText("$fake\releases.json", $list.Replace('VERSION', $Version).Replace('HASH', $Hash.ToLower()))
+}
+# Runs "mywc update" in a new terminal and waits until the installer that it starts is gone.
+# End is what the installer's log says about that.
+function Invoke-Update([string] $Version, [string] $Log) {
+    $clock = [Diagnostics.Stopwatch]::StartNew()
+    $text = Invoke-NewTerminal 'mywc update'
+    $told = [int] $clock.Elapsed.TotalSeconds
+    $new = "$kept\update\My_W_Compilers-$Version-x64-setup"
+    $mark = "$(Get-Content "$new.exe" -Stream Zone.Identifier -ErrorAction SilentlyContinue)"
+    $setups = { @(Get-Process "$(Split-Path $new -Leaf)*" -ErrorAction SilentlyContinue) }
+    while ((& $setups) -and $clock.Elapsed.TotalSeconds -lt 180) { Start-Sleep -Milliseconds 200 }
+    & $setups | Stop-Process -Force
+    $written = "$kept\update\setup.log"
+    $end = @(Get-Content $written -ErrorAction SilentlyContinue | Where-Object { $_ -match 'Installation process succeeded|Setup exit code|Message box' }) -join ' '
+    Copy-Item $written "$Work\$Log" -ErrorAction SilentlyContinue
+    [pscustomobject]@{ Mark = $mark; Text = "$text; told after $told s, done after $([int] $clock.Elapsed.TotalSeconds) s: $end"
+        Pass = $text.Contains('runs in its own window now') -and $end -match 'succeeded' -and $end -notmatch 'Message box' }
+}
+# The entries of My_W_Compilers in Windows' list of installed apps.
+function Get-Entries {
+    @(Get-ChildItem (Split-Path $entry) -ErrorAction SilentlyContinue | ForEach-Object { Get-ItemProperty $_.PSPath } |
+            Where-Object { $_.PSObject.Properties['DisplayName'] -and $_.DisplayName -like 'My_W_Compilers*' } | ForEach-Object { "$($_.DisplayName) $($_.DisplayVersion)" })
 }
 
 $server = $null
@@ -155,7 +191,6 @@ try {
     Add-Result 'the list of files' ($list.Count -eq $zip.Count - 1 -and -not (Compare-Object $list @($zip.Keys | Where-Object { $_ -ne 'install.ps1' }))) "$($list.Count) lines"
     Test-UserPath 'PATH: mywc, and everything else as before' "ExpandString: $bin;$own"
 
-    $version = (Get-Item $Setup).Name -replace '^My_W_Compilers-(.+)-x64-setup\.exe$', '$1'
     $app = Get-ItemProperty $entry
     $shown = "$($app.DisplayName) | $($app.DisplayVersion) | $($app.Publisher) | $($app.InstallLocation) | $($app.EstimatedSize) KB"
     Add-Result 'Installed apps in Windows'' settings' ($shown.StartsWith("My_W_Compilers | $version | Onwcan (Onur Can Urhan) | $installed\ | ")) $shown
@@ -202,8 +237,7 @@ try {
     # With a server on this PC in GitHub's place. The "new" version is this installer again.
     $fake = (New-Item -ItemType Directory "$Work\fake GitHub").FullName
     Copy-Item $Setup "$fake\setup.exe"
-    $list = '[{"tag_name":"v99.0.0","draft":false,"prerelease":false,"assets":[{"name":"My_W_Compilers-99.0.0-x64-setup.exe","digest":"sha256:HASH"}]}]'
-    [IO.File]::WriteAllText("$fake\releases.json", $list.Replace('HASH', '0' * 64))
+    Set-Newest '99.0.0' ('0' * 64)
     $server = Start-Process powershell -ArgumentList "-NoProfile -ExecutionPolicy Bypass -File `"$PSScriptRoot\update-server.ps1`" -Folder `"$fake`"" -WindowStyle Hidden -PassThru
     for ($i = 0; -not (Test-Path "$fake\port.txt") -and $i -lt 300; $i++) { Start-Sleep -Milliseconds 100 }
     $env:MYWC_TEST_SERVER = [IO.File]::ReadAllText("$fake\port.txt")
@@ -212,7 +246,7 @@ try {
     $text = Invoke-NewTerminal 'mywc update'
     Add-Result 'update: refuses a wrong file' ($text.Contains('SHA-256') -and -not (Test-Path $new) -and [IO.File]::ReadAllText("$installed\README.txt") -eq 'old text') $text
 
-    [IO.File]::WriteAllText("$fake\releases.json", $list.Replace('HASH', (Get-FileHash $Setup).Hash.ToLower()))
+    Set-Newest '99.0.0' (Get-FileHash $Setup).Hash
     # A program under "mywc run" that waits for input: the installer must not touch anything.
     Copy-Item "$PSScriptRoot\src\args.c" $Work
     $info = New-Object Diagnostics.ProcessStartInfo "$bin\mywc.exe", "run `"$Work\args.c`""
@@ -228,19 +262,9 @@ try {
     $busy.WaitForExit()
     Add-Result 'the installer waits for a running mywc' ($r.Exit -ne 0 -and $alive -and $busy.ExitCode -eq 42 -and [IO.File]::ReadAllText("$installed\README.txt") -eq 'old text') "$($r.Text); alive: $alive, then exit $($busy.ExitCode)"
 
-    $clock = [Diagnostics.Stopwatch]::StartNew()
-    $text = Invoke-NewTerminal 'mywc update'
-    $told = [int] $clock.Elapsed.TotalSeconds
-    $mark = "$(Get-Content $new -Stream Zone.Identifier -ErrorAction SilentlyContinue)"
-    $log = "$kept\update\setup.log"
-    $setups = { @(Get-Process 'My_W_Compilers-99.0.0-x64-setup*' -ErrorAction SilentlyContinue) }
-    while ((& $setups) -and $clock.Elapsed.TotalSeconds -lt 180) { Start-Sleep -Milliseconds 200 }
-    & $setups | Stop-Process -Force
-    $end = @(Get-Content $log -ErrorAction SilentlyContinue | Where-Object { $_ -match 'Installation process succeeded|Setup exit code|Message box' }) -join ' '
-    Copy-Item $log "$Work\update.log" -ErrorAction SilentlyContinue
-    Add-Result 'update' ($text.Contains('runs in its own window now') -and $end -match 'succeeded' -and $end -notmatch 'Message box' -and
-        (Get-FileHash "$installed\README.txt").Hash -eq (Get-FileHash "$Folder\README.txt").Hash) "$text; told after $told s, done after $([int] $clock.Elapsed.TotalSeconds) s: $end"
-    Add-Result 'update: marked as a download' ($mark.Contains('ZoneId=3')) $mark
+    $r = Invoke-Update '99.0.0' 'update.log'
+    Add-Result 'update' ($r.Pass -and (Get-FileHash "$installed\README.txt").Hash -eq (Get-FileHash "$Folder\README.txt").Hash) $r.Text
+    Add-Result 'update: marked as a download' ($r.Mark.Contains('ZoneId=3')) $r.Mark
     Test-UserPath 'update: PATH stays' "ExpandString: $tools;$bin;$own"
     Add-Result 'update: the choice about new versions stays' (Test-Path $off) $off
     Remove-Item Env:MYWC_TEST_SERVER
@@ -262,6 +286,55 @@ try {
     Add-Result 'uninstall' ($r.Exit -eq 0 -and -not (Test-Path $installed)) "$($r.Text), left: $left"
     Test-UserPath 'PATH is as before' "ExpandString: $own"
     Add-Result 'nothing else stays behind' (-not (Test-Path $entry) -and -not (Test-Path $kept)) "$entry, $kept"
+
+    # --- Updates of published versions ----------------------------------------
+    # The real installers from the release pages. Each version is installed with other choices,
+    # is used, and then updates itself with its own "mywc update".
+    $gcc = $false
+    foreach ($file in $earlierSetups) {
+        $from = $file.Name -replace '^My_W_Compilers-(.+)-x64-setup\.exe$', '$1'
+        $gcc = -not $gcc
+        $wanted = "ExpandString: $bin;$(if ($gcc) { "$tools;" })$own"
+        $r = Invoke-Setup $file.FullName "earlier-$from.log" $(if ($gcc) { '/TASKS=gcc' } else { '/TASKS=updates' })
+        $text = Invoke-NewTerminal "mywc run `"$Work\hello.c`""
+        Add-Result "from ${from}: that version works" ($r.Exit -eq 0 -and "$(Get-Entries)" -eq "My_W_Compilers $from" -and $text.Contains('hello from C')) "$($r.Text); $(Get-Entries); $text"
+        Test-UserPath "from ${from}: PATH before" $wanted
+        [IO.File]::WriteAllText("$installed\toolchain\include\my own.h", 'mine')
+        $projects = [version] $from -ge [version] '0.3.0'
+        if ($projects) {
+            $null = New-Item -ItemType Directory "$Work\from $from"
+            $text = Invoke-NewTerminal "cd /d `"$Work\from $from`" && mywc tools install && mywc new app && cd app && mywc build"
+            Add-Result "from ${from}: a project" ($text.Contains('Built:')) $text
+        }
+        $old = @(Get-Content "$installed\share\installed-files.txt")
+        $env:MYWC_TEST_SERVER = [IO.File]::ReadAllText("$fake\port.txt")
+        Set-Newest $version (Get-FileHash $Setup).Hash
+        $r = Invoke-Update $version "from-$from.log"
+        Remove-Item Env:MYWC_TEST_SERVER
+        Add-Result "from ${from}: mywc update" $r.Pass $r.Text
+        $here = Get-Files $installed
+        $wrong = @($zip.Keys | Where-Object { $_ -ne 'install.ps1' } | Where-Object {
+                -not $here.ContainsKey($_) -or (Get-FileHash $zip[$_].FullName).Hash -ne (Get-FileHash $here[$_].FullName).Hash })
+        $more = @($here.Keys | Where-Object { -not $zip.ContainsKey($_) } | Sort-Object) -join '|'
+        $gone = @($old | Where-Object { -not $zip.ContainsKey($_) })
+        Add-Result "from ${from}: the files of $version, and the user's own one" ($wrong.Count -eq 0 -and $more -eq 'share\installed-files.txt|toolchain\include\my own.h|unins000.dat|unins000.exe') `
+            "missing or different: $($wrong.Count) $($wrong | Select-Object -First 5); more: $more; $($gone.Count) files only in ${from}: $($gone | Select-Object -First 5)"
+        Add-Result "from ${from}: one app in Windows' settings" ("$(Get-Entries)" -eq "My_W_Compilers $version") "$(Get-Entries)"
+        Test-UserPath "from ${from}: PATH after" $wanted
+        $asks = -not (Test-Path "$kept\update-check-off")
+        Add-Result "from ${from}: the choice about new versions" ($asks -ne $gcc) "asks for new versions: $asks"
+        $text = Invoke-NewTerminal "mywc doctor & mywc run `"$Work\hello.c`""
+        Add-Result "from ${from}: $version works" ($text.Contains("mywc $version") -and $text.Contains('hello from C')) $text
+        if ($projects) {
+            $text = Invoke-NewTerminal "cd /d `"$Work\from $from\app`" && mywc run && mywc test"
+            Add-Result "from ${from}: its project works" ($text.Contains('Hello') -and $text.Contains('100% tests passed')) $text
+        }
+        Remove-Item "$installed\toolchain\include\my own.h"
+        $r = Invoke-Setup "$installed\unins000.exe" "uninstall-$from.log"
+        for ($i = 0; (Test-Path $installed) -and $i -lt 100; $i++) { Start-Sleep -Milliseconds 100 }
+        Add-Result "from ${from}: uninstall" ($r.Exit -eq 0 -and -not (Test-Path $installed) -and -not (Test-Path $kept) -and -not (Get-Entries)) "$($r.Text); $(Get-Entries)"
+        Test-UserPath "from ${from}: PATH is as before" "ExpandString: $own"
+    }
 } catch {
     Add-Result 'the test itself' $false "$_ $($_.ScriptStackTrace)"
 } finally {

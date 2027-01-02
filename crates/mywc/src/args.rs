@@ -221,6 +221,43 @@ pub fn language(command: Language, args: &[OsString]) -> Language {
     }
 }
 
+/// g++ takes C files for C++, but `mywc main.cpp util.c` means one file of each, as it does for gcc.
+/// So this names the language of the C files. Nothing if there is nothing to name: the files are
+/// all of one kind, the user names a language, or the command is mywcpp, which works like g++.
+pub fn name_c_files(command: Language, args: &[OsString]) -> Option<Vec<OsString>> {
+    let language_of = |path: &OsStr| match extension(path) {
+        "c" => Some("c"),
+        "i" => Some("cpp-output"), // C that is preprocessed already
+        _ => None,
+    };
+    let has_c =
+        |args: &[OsString]| input_positions(args).iter().any(|&i| language_of(&args[i]).is_some());
+    let seen = expand_files(args);
+    let names_language = |a: &OsString| {
+        let text = a.to_string_lossy();
+        text.starts_with("-x") || text.starts_with("--language")
+    };
+    let mixed = has_c(&seen) && language(command, &seen) != command;
+    if !mixed || seen.iter().any(names_language) {
+        return None;
+    }
+    // An @file stays as it is, unless it has such a file in it.
+    let mut open: Vec<OsString> = Vec::new();
+    for arg in args {
+        let inside = expand_files(std::slice::from_ref(arg));
+        open.extend(if has_c(&inside) { inside } else { vec![arg.clone()] });
+    }
+    let inputs = input_positions(&open);
+    let mut out = Vec::with_capacity(open.len());
+    for (i, arg) in open.into_iter().enumerate() {
+        let name = language_of(&arg).filter(|_| inputs.binary_search(&i).is_ok());
+        out.extend(name.iter().flat_map(|name| ["-x", name]).map(OsString::from));
+        out.push(arg);
+        out.extend(name.iter().flat_map(|_| ["-x", "none"]).map(OsString::from));
+    }
+    Some(out)
+}
+
 /// Where the files are that get linked into users' programs (`share\link`).
 pub struct LinkFiles {
     pub dir: PathBuf,
@@ -477,6 +514,40 @@ mod tests {
             assert_eq!(language(Language::C, &os(cpp)), Language::Cpp, "{cpp:?}");
         }
         assert_eq!(language(Language::Cpp, &os(&["a.c"])), Language::Cpp);
+    }
+
+    #[test]
+    fn c_files_stay_c_next_to_cpp_files() {
+        let named = |command, args: &[&str]| {
+            let named = name_c_files(command, &os(args))?;
+            Some(named.iter().map(|a| a.to_str().unwrap()).collect::<Vec<_>>().join(" "))
+        };
+        assert_eq!(
+            named(Language::C, &["util.c", "-o", "x.c", "main.cpp", "b.i", "lib.a"]).unwrap(),
+            "-x c util.c -x none -o x.c main.cpp -x cpp-output b.i -x none lib.a"
+        );
+        for other in [
+            &["a.c", "b.c"][..],
+            &["a.cpp", "b.cc", "c.o"],
+            &["-xc++", "a.c", "b.cpp"],
+            &["-x", "c", "a.c", "-x", "none", "b.cpp"],
+        ] {
+            assert_eq!(named(Language::C, other), None, "{other:?}");
+        }
+        // mywcpp works like g++.
+        assert_eq!(named(Language::Cpp, &["util.c", "main.cpp"]), None);
+
+        let file = std::env::temp_dir().join(format!("mywc-test-c-files-{}", std::process::id()));
+        std::fs::write(&file, "util.c -DX").unwrap();
+        let inside = format!("@{}", file.display());
+        assert_eq!(
+            named(Language::C, &["main.cpp", &inside]).unwrap(),
+            "main.cpp -x c util.c -x none -DX"
+        );
+        std::fs::write(&file, "-DX").unwrap();
+        let same = format!("main.cpp {inside} -x c a.c -x none");
+        assert_eq!(named(Language::C, &["main.cpp", &inside, "a.c"]).unwrap(), same);
+        std::fs::remove_file(&file).unwrap();
     }
 
     #[test]

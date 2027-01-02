@@ -9,6 +9,7 @@ use std::time::{Instant, SystemTime};
 
 use crate::args::{self, Language, Own, Result};
 use crate::cache::{self, Hash, Program};
+use crate::missing::{self, Names, Search, Used};
 use crate::toolchain::Toolchain;
 use crate::{explain, pe, project, sign, win};
 
@@ -216,29 +217,37 @@ fn has_no_includes(input: &OsStr) -> bool {
     ["o", "obj", "a", "lib", "dll", "def", "res", "s", "ld", "x"].contains(&extension)
 }
 
-/// Every file that the finished build read, apart from the toolchain's own. Nothing if
-/// that isn't certain for one of the source files.
-fn files_read(folder: &Path, inputs: &[OsString], toolchain: &Path) -> Option<Vec<PathBuf>> {
+/// Every file that the finished build read. Nothing if that isn't certain for one of the source
+/// files.
+fn files_read(folder: &Path, inputs: &[OsString], toolchain: &Path) -> Option<Used> {
     let real = std::fs::canonicalize(toolchain).map(crate::toolchain::plain).ok()?;
     let own = [toolchain, &real].map(|p| normal(&p.to_string_lossy()) + "/");
-    let mut sources = Vec::new();
-    let mut files = Vec::new();
+    let mut used = Used::default();
     for entry in std::fs::read_dir(folder).ok()?.flatten() {
         if entry.path().extension() != Some(OsStr::new("d")) {
             continue;
         }
-        let found = dependencies(&std::fs::read_to_string(entry.path()).ok()?);
-        sources.push(normal(found.first()?));
-        files.extend(found.into_iter().filter(|f| !own.iter().any(|o| normal(f).starts_with(o))));
+        let mut found = dependencies(&std::fs::read_to_string(entry.path()).ok()?).into_iter();
+        used.sources.push(found.next()?);
+        let (ours, headers): (Vec<_>, Vec<_>) =
+            found.partition(|f| own.iter().any(|o| normal(f).starts_with(o)));
+        used.ours.extend(ours);
+        used.headers.extend(headers);
     }
     // Two sources with the same name (a/util.c, b/util.c) share one dependency file.
+    let sources: Vec<String> = used.sources.iter().map(|s| normal(s)).collect();
     let complete = inputs
         .iter()
         .filter(|i| !has_no_includes(i))
         .all(|i| sources.contains(&normal(&i.to_string_lossy())));
-    files.sort();
-    files.dedup();
-    complete.then(|| files.into_iter().map(PathBuf::from).collect())
+    // GCC makes no list for these, but the assembler can read more files for them.
+    let assembler = inputs.iter().filter(|i| i.as_encoded_bytes().ends_with(b".s"));
+    used.sources.extend(assembler.map(|i| i.to_string_lossy().into_owned()));
+    for list in [&mut used.headers, &mut used.ours] {
+        list.sort();
+        list.dedup();
+    }
+    complete.then_some(used)
 }
 
 /// Files that the command line itself names: inputs, @files, linker scripts and so on,
@@ -380,6 +389,16 @@ impl Job {
         &self.request.program
     }
 
+    /// The program's place in the cache.
+    pub fn program(&self) -> &Program {
+        &self.program
+    }
+
+    /// The folders with headers that the command line names.
+    pub fn header_folders(&self) -> Vec<PathBuf> {
+        missing::folders(&self.seen)
+    }
+
     /// The files whose changes matter: everything that the last build has read. Without a
     /// record of that, at least the files of the command line.
     pub fn files(&self) -> Vec<PathBuf> {
@@ -465,7 +484,9 @@ impl Job {
         if args::add_pipe(&request.own, seen) {
             gcc.push("-pipe".into());
         }
-        gcc.extend(request.build.iter().cloned());
+        let named = args::name_c_files(self.command, &request.build);
+        let mixed = named.is_some();
+        gcc.extend(named.unwrap_or_else(|| request.build.clone()));
         gcc.extend(args::libraries(language, seen).into_iter().map(OsString::from));
         args::name_import_libraries(&mut gcc, seen, &toolchain.library_folders());
 
@@ -496,21 +517,20 @@ impl Job {
         }
         let result = toolchain.compile(language, &gcc).and_then(|code| {
             if code != 0 {
+                if mixed {
+                    eprintln!("mywc: {}", explain::C_AND_CPP);
+                }
                 return Ok(Build::Failed(code));
             }
-            let (mut files, absent) = files_named(seen);
-            let mut read = files_read(&folder, &self.inputs, &toolchain.root);
+            let mut read = self.everything_read(&folder, started);
             if let Some(Err(e)) = certificate.map(|c| sign::sign(&new, &c, None)) {
                 eprintln!("mywc: {}: {e}", explain::NOT_SIGNED);
                 read = None; // so that the next run tries again
             }
             program.replace_exe(&new)?;
             toolchain.copy_runtime(&program.exe)?;
-            if let Some(read) = read {
-                files.extend(read);
-                files.sort();
-                files.dedup();
-                program.record(&key, &files, &absent, started);
+            if let Some((files, missing)) = read {
+                program.record(&key, &files, &missing, started);
             }
             Ok(Build::New)
         });
@@ -519,6 +539,23 @@ impl Job {
             cache::trim(root, &program.dir);
         }
         result
+    }
+
+    /// The files that the finished build depends on, and the names that weren't there but would
+    /// have changed it. Nothing if that isn't certain: the next run builds again then.
+    fn everything_read(&self, folder: &Path, started: SystemTime) -> Option<(Vec<PathBuf>, Names)> {
+        let (mut files, absent) = files_named(&self.seen);
+        let used = files_read(folder, &self.inputs, &self.toolchain.root)?;
+        let mut search = Search::new(started);
+        for library in absent {
+            let name = library.file_name()?.to_string_lossy();
+            search.look(library.parent()?, &name);
+        }
+        files.extend(missing::headers(&mut search, &self.seen, &used)?);
+        files.extend(used.sources.into_iter().chain(used.headers).map(PathBuf::from));
+        files.sort();
+        files.dedup();
+        Some((files, search.names()?))
     }
 }
 

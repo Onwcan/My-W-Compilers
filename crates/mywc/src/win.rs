@@ -1,7 +1,7 @@
 //! The few Windows functions that the standard library doesn't offer.
 
 use std::ffi::{c_void, OsStr, OsString};
-use std::fs::File;
+use std::fs::{File, Metadata};
 use std::io::{self, Read};
 use std::os::windows::ffi::OsStrExt;
 use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
@@ -45,6 +45,7 @@ const EXTENDED_STARTUPINFO_PRESENT: u32 = 0x0008_0000;
 const STARTF_USESTDHANDLES: u32 = 0x0100;
 const HANDLE_FLAG_INHERIT: u32 = 1;
 const INFINITE: u32 = u32::MAX;
+const FILE_BASIC_INFO: i32 = 0;
 const PROC_THREAD_ATTRIBUTE_DESKTOP_APP_POLICY: usize = 0x2_0012;
 const PROCESS_CREATION_DESKTOP_APP_BREAKAWAY_DISABLE_PROCESS_TREE: u32 = 2;
 
@@ -156,6 +157,12 @@ extern "system" {
         overlapped: *mut c_void,
     ) -> i32;
     fn SetErrorMode(mode: u32) -> u32;
+    fn GetFileInformationByHandleEx(
+        file: *mut c_void,
+        class: i32,
+        info: *mut c_void,
+        size: u32,
+    ) -> i32;
     fn GetErrorMode() -> u32;
     fn SetConsoleCtrlHandler(handler: extern "system" fn(u32) -> i32, add: i32) -> i32;
     fn GetConsoleOutputCP() -> u32;
@@ -622,6 +629,28 @@ pub fn package_family() -> Option<String> {
     let status = unsafe { GetCurrentPackageFamilyName(&mut len, name.as_mut_ptr()) };
     let letters = name.get(..(len as usize).checked_sub(1)?)?;
     (status == 0).then(|| String::from_utf16_lossy(letters))
+}
+
+/// A file's metadata and the time of its last change of any kind. Programs that put the usual
+/// time back after writing a file, such as `touch -r` or a tool that unpacks files, leave this
+/// one alone. 0 if the drive has none.
+pub fn last_change(path: &Path) -> io::Result<(Metadata, i64)> {
+    // Asks for no right to read, as `std::fs::metadata` does.
+    let file =
+        File::options().access_mode(0).custom_flags(FILE_FLAG_BACKUP_SEMANTICS).open(path)?;
+    // `FILE_BASIC_INFO`: four times and the attributes. The fourth one is the last change.
+    let mut info = [0i64; 5];
+    let size = std::mem::size_of_val(&info) as u32;
+    // SAFETY: `info` has room for `size` bytes, and `file` stays open.
+    let ok = unsafe {
+        GetFileInformationByHandleEx(
+            file.as_raw_handle(),
+            FILE_BASIC_INFO,
+            info.as_mut_ptr().cast(),
+            size,
+        )
+    };
+    Ok((file.metadata()?, if ok != 0 { info[3] } else { 0 }))
 }
 
 /// Whether `path` only points to a program. That is how the commands of a package appear

@@ -46,6 +46,10 @@ struct Outcome {
     /// The program and its arguments. Nothing if the build failed.
     program: Option<(PathBuf, Vec<OsString>)>,
     files: Vec<PathBuf>,
+    /// More folders in which the compiler looks for headers.
+    folders: Vec<PathBuf>,
+    /// The program's place in the cache. Ninja has its own for projects.
+    place: Option<cache::Program>,
 }
 
 impl Source {
@@ -56,7 +60,12 @@ impl Source {
                 run::explain_smart_app_control()?;
                 let built = !matches!(job.build()?, Build::Failed(_));
                 let program = built.then(|| (job.exe().into(), job.arguments().to_vec()));
-                Ok(Outcome { program, files: job.files() })
+                Ok(Outcome {
+                    program,
+                    files: job.files(),
+                    folders: job.header_folders(),
+                    place: Some(job.program().clone()),
+                })
             }
             Source::Project { project, chosen } => {
                 run::explain_smart_app_control()?;
@@ -65,6 +74,8 @@ impl Source {
                 Ok(Outcome {
                     program: exe.map(|exe| (exe, project.arguments().to_vec())),
                     files: files.unwrap_or_else(|| project.lists()),
+                    folders: Vec::new(),
+                    place: None,
                 })
             }
         }
@@ -72,10 +83,11 @@ impl Source {
 }
 
 /// After a failed build, nobody knows which files it would have read: a header may be
-/// missing, for example. So all sources next to the known files count too, and in a project
-/// the ones in all folders below.
-fn neighbours(files: &[PathBuf], below: bool) -> Vec<PathBuf> {
+/// missing, for example. So all sources next to the known files and in the folders with headers
+/// count too, and in a project the ones in all folders below.
+fn neighbours(files: &[PathBuf], more: &[PathBuf], below: bool) -> Vec<PathBuf> {
     let mut folders: Vec<&Path> = files.iter().filter_map(|f| f.parent()).collect();
+    folders.extend(more.iter().map(PathBuf::as_path));
     folders.sort();
     folders.dedup();
     let mut waiting: Vec<PathBuf> = folders.into_iter().map(PathBuf::from).collect();
@@ -220,20 +232,20 @@ pub fn watch(command: Language, args: Vec<OsString>) -> Result<i32> {
         let started = SystemTime::now();
         let before = known.keys().map(|file| (file.clone(), state(file))).collect();
         let mut files: Vec<PathBuf> = known.into_keys().collect();
-        let program = match source.build() {
+        let (program, folders, place) = match source.build() {
             Ok(outcome) => {
                 if outcome.program.is_some() {
                     files.clear();
                 }
                 files.extend(outcome.files);
-                outcome.program
+                (outcome.program, outcome.folders, outcome.place)
             }
             // The command line itself is wrong.
             Err(e) if files.is_empty() => return Err(e),
             // A file is gone for a moment, for example.
             Err(e) => {
                 eprintln!("mywc: {e}");
-                None
+                (None, Vec::new(), None)
             }
         };
         if win::ctrl_c_pressed() {
@@ -241,11 +253,15 @@ pub fn watch(command: Language, args: Vec<OsString>) -> Result<i32> {
         }
         let is_project = matches!(source, Source::Project { .. });
         let named = files.clone();
-        let more = || match program {
-            Some(_) => Vec::new(),
-            None => neighbours(&named, is_project),
+        let more = || match (&program, &place) {
+            // Such as a header that the compiler would take now instead of another one.
+            (Some(_), Some(place)) => place.appeared(),
+            (Some(_), None) => Vec::new(),
+            (None, _) => neighbours(&named, &folders, is_project),
         };
-        files.extend(more());
+        if program.is_none() {
+            files.extend(more());
+        }
         known = known_states(files, &before, started, &mut written);
 
         let mut running = None;
@@ -308,10 +324,11 @@ mod tests {
             fs::write(folder.join(sub).join(name), "").unwrap();
         }
         for (below, expected) in [(false, vec![&new, &old]), (true, vec![&deep, &new, &old])] {
-            let mut near = neighbours(std::slice::from_ref(&old), below);
+            let mut near = neighbours(std::slice::from_ref(&old), &[], below);
             near.sort();
             assert_eq!(near.iter().collect::<Vec<_>>(), expected);
         }
+        assert!(neighbours(&[old], &[folder.join("deep")], false).contains(&deep));
         fs::remove_dir_all(&folder).unwrap();
     }
 }

@@ -1,4 +1,4 @@
-# Measures how long mywc and gcc take (benchmarks/measure.ps1), with one or more releases on
+# Measures how long mywc and gcc take (benchmarks/measure.ps1), with one or more versions on
 # the same PC. Started by hand. GitHub's PCs differ, so only times from the same run can be
 # compared with each other.
 name: benchmark
@@ -7,12 +7,17 @@ on:
   workflow_dispatch:
     inputs:
       versions:
-        description: 'Releases to measure, for example: v0.3.0 v0.2.1 (nothing: the newest)'
+        description: 'Published releases to measure, for example: v0.3.0 v0.2.1 (nothing: the newest)'
+        type: string
+        default: ''
+      run:
+        description: 'For a draft or a commit: the number in the address of its release or mywc run'
         type: string
         default: ''
 
 permissions:
   contents: read
+  actions: read # for the zip of a run
 
 jobs:
   measure:
@@ -23,11 +28,12 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Get the releases
+      - name: Get the versions
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           VERSIONS: ${{ inputs.versions }}
+          RUN: ${{ inputs.run }}
         run: |
           $versions = @($env:VERSIONS -split '\s+' | Where-Object { $_ })
           if (-not $versions) { $versions = @(gh release list --limit 1 --json tagName --jq '.[].tagName') }
@@ -35,11 +41,19 @@ jobs:
             if ($version -notmatch '^v\d+\.\d+\.\d+$') { throw "this is no version: $version" }
             $folder = (New-Item -ItemType Directory "$env:RUNNER_TEMP\$version").FullName
             gh release download $version --dir $folder --pattern '*-x64.zip' --pattern SHA256SUMS.txt
-            if ($LASTEXITCODE) { throw "can't download $version" }
+            if ($LASTEXITCODE) { throw "can't download $version. Only published releases work here. For a draft, give the number of its release run instead (the field below the versions)." }
             $zip = Get-Item "$folder\*-x64.zip"
             $hash = (Get-FileHash $zip -Algorithm SHA256).Hash.ToLower()
             if (-not (Select-String -Path "$folder\SHA256SUMS.txt" -SimpleMatch "$hash  $($zip.Name)" -Quiet)) { throw "$($zip.Name) has another checksum" }
             tar -xf $zip.FullName -C $folder
+          }
+          if ($env:RUN) {
+            if ($env:RUN -notmatch '^\d+$') { throw "this is no number of a run: $env:RUN" }
+            $folder = (New-Item -ItemType Directory "$env:RUNNER_TEMP\run").FullName
+            gh run download $env:RUN --dir $folder --name My_W_Compilers-preview
+            if ($LASTEXITCODE) { throw "can't download the zip of run $env:RUN. GitHub keeps it for 14 days." }
+            tar -xf (Get-Item "$folder\*-x64.zip").FullName -C $folder
+            $versions += 'run'
           }
           "FOLDERS=$(($versions | ForEach-Object { "$env:RUNNER_TEMP\$_\My_W_Compilers" }) -join '|')" >> $env:GITHUB_ENV
 
