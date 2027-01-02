@@ -251,6 +251,13 @@ if (-not $problem) {
         Hide-Files
         $r = Invoke-InCloud '' @('run', 'main.c')
         Test-Result 'online only: run from the cache fetches nothing' $r 0 @('value 1', 'fetched: 0')
+        # Fetched again by somebody else: mywc may read it, but it must not build again.
+        $exe = @(Get-ChildItem "$appData\My_W_Compilers\cache" -Recurse -Filter main.exe | Sort-Object LastWriteTime)[-1]
+        $null = [IO.File]::ReadAllText("$folder\main.c")
+        $back = @([CloudFolder]::Fetched()) -join ' '
+        $null = Invoke-InCloud '' @('run', 'main.c')
+        $now = (Get-Item $exe.FullName).LastWriteTimeUtc
+        Add-Result 'online only: back on this PC, still from the cache' ($back -eq 'main.c' -and $now -eq $exe.LastWriteTimeUtc) "fetched $back; built $($exe.LastWriteTimeUtc.Ticks), now $($now.Ticks)"
         Test-Result 'online only: over an old program' (Invoke-InCloud '' @('-g', 'main.c', '-o', 'main')) 0
         $r = Invoke-InCloud '' @('new', 'app')
         Hide-Files

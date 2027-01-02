@@ -111,7 +111,10 @@ impl Known {
     /// as the same.
     fn is_same(&self) -> bool {
         Known::look(&self.path).is_ok_and(|(size, time, changed)| {
-            let same_times = (time, changed) == (self.time, self.changed);
+            // OneDrive changes the second time when it takes the contents off this PC. Reading
+            // them would fetch them again, or fail without a connection.
+            let same_times =
+                time == self.time && (changed == self.changed || win::is_online_only(&self.path));
             let same = || content_hash(&self.path).is_ok_and(|hash| hash == self.hash);
             size == self.size && (same_times || same())
         })

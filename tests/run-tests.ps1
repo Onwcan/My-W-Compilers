@@ -472,6 +472,8 @@ $time = (Get-Item $file).LastWriteTimeUtc
 Set-Source 'own\a\limits.h' "#define VALUE 3`n#include_next <limits.h>"
 (Get-Item $file).LastWriteTimeUtc = $time
 Test-Later 'other text, but the same size and time' @('own/main.c', '-Iown/a') '3'
+(Get-Item $file).Attributes = 'Hidden'
+Test-Later 'the same text with another attribute' @('own/main.c', '-Iown/a') '3' $false
 # GCC doesn't say that the assembler reads a file, so this one is built every time.
 Set-Source 'data\main.c' "#include <stdio.h>`n__asm__(`".data\ndata: .globl data\n.incbin \`"data/data.txt\`"\n.byte 0\n.text`");`nextern char data[];`nint main(void) { puts(data); return 0; }"
 foreach ($text in 'one', 'two') {
